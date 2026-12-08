@@ -8,6 +8,8 @@ public class UnzipParameters {
   private long maxTotalUncompressedSize = Long.MAX_VALUE;
   private double maxCompressionRatio = Double.POSITIVE_INFINITY;
 
+  private boolean setFileAttributes = true;
+
   public boolean isExtractSymbolicLinks() {
     return extractSymbolicLinks;
   }
@@ -16,6 +18,12 @@ public class UnzipParameters {
     this.extractSymbolicLinks = extractSymbolicLinks;
   }
 
+  public boolean setFileAttributes() {
+    return setFileAttributes;
+  }
+
+  public void setSetFileAttributes(boolean setFileAttributes) {
+    this.setFileAttributes = setFileAttributes;
   public boolean isAllowSymbolicLinksOutsideOutputDirectory() {
     return allowSymbolicLinksOutsideOutputDirectory;
   }
