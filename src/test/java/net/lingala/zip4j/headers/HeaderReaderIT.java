@@ -252,6 +252,159 @@ public class HeaderReaderIT extends AbstractIT {
 
   }
 
+  @Test
+  public void duplicateOffsetOnSameDiskThrowsException() throws IOException {
+    ZipModel zipModel = generateZipModel(3);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+    headers.get(1).setOffsetLocalHeader(headers.get(0).getOffsetLocalHeader());
+
+    File headersFile = writeZipHeaders(zipModel);
+
+    try (RandomAccessFile raf = new RandomAccessFile(headersFile, RandomAccessFileMode.READ.getValue())) {
+      headerReader.readAllHeaders(raf, buildDefaultConfig());
+      fail("Should have thrown ZipException for duplicate offset");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("multiple central directory entries point to the same local file header offset");
+    }
+  }
+
+  @Test
+  public void uniqueOffsetsParseSuccessfully() throws IOException {
+    ZipModel zipModel = generateZipModel(5);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+    for (int i = 0; i < headers.size(); i++) {
+      headers.get(i).setOffsetLocalHeader(i * 1000L);
+    }
+
+    File headersFile = writeZipHeaders(zipModel);
+
+    try (RandomAccessFile raf = new RandomAccessFile(headersFile, RandomAccessFileMode.READ.getValue())) {
+      ZipModel readModel = headerReader.readAllHeaders(raf, buildDefaultConfig());
+      assertThat(readModel.getCentralDirectory().getFileHeaders()).hasSize(5);
+    }
+  }
+
+  @Test
+  public void directoryEntriesWithDuplicateOffsetsAreAllowed() throws IOException {
+    ZipModel zipModel = generateZipModel(3);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+
+    headers.get(0).setFileName("dir1/");
+    headers.get(0).setOffsetLocalHeader(0);
+    headers.get(1).setFileName("dir2/");
+    headers.get(1).setOffsetLocalHeader(0);
+    headers.get(2).setOffsetLocalHeader(100);
+
+    File headersFile = writeZipHeaders(zipModel);
+
+    try (RandomAccessFile raf = new RandomAccessFile(headersFile, RandomAccessFileMode.READ.getValue())) {
+      ZipModel readModel = headerReader.readAllHeaders(raf, buildDefaultConfig());
+      assertThat(readModel.getCentralDirectory().getFileHeaders()).hasSize(3);
+    }
+  }
+
+  @Test
+  public void sameOffsetOnDifferentDisksInNonSplitArchiveIsRejected() throws IOException {
+    // Regression for Finding 4: a non-split archive extracts every entry from offsetLocalHeader and
+    // ignores diskNumberStart, so duplicate central-directory entries at the same offset re-inflate the
+    // same local header. Giving each a distinct (attacker-controlled) disk number must NOT bypass the
+    // duplicate-offset guard -- otherwise it is a decompression-bomb amplification vector.
+    ZipModel zipModel = generateZipModel(3);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+
+    headers.get(0).setOffsetLocalHeader(0);
+    headers.get(0).setDiskNumberStart(0);
+    headers.get(1).setOffsetLocalHeader(0);
+    headers.get(1).setDiskNumberStart(1);
+    headers.get(2).setOffsetLocalHeader(0);
+    headers.get(2).setDiskNumberStart(2);
+
+    File headersFile = writeZipHeaders(zipModel);
+
+    try (RandomAccessFile raf = new RandomAccessFile(headersFile, RandomAccessFileMode.READ.getValue())) {
+      headerReader.readAllHeaders(raf, buildDefaultConfig());
+      fail("Should have thrown ZipException for duplicate offset across forged disk numbers");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("multiple central directory entries point to the same local file header offset");
+    }
+  }
+
+  @Test
+  public void sameOffsetOnDifferentDisksInNonSplitArchiveWithFilesIsRejected() throws IOException {
+    // Same Finding 4 vector, with named file entries (directories, which are exempt, would not trip it).
+    ZipModel zipModel = generateZipModel(3);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+
+    headers.get(0).setFileName("dir1/my-first-file.txt");
+    headers.get(0).setOffsetLocalHeader(0);
+    headers.get(0).setDiskNumberStart(0);
+    headers.get(1).setFileName("dir1/my-second-file.txt");
+    headers.get(1).setOffsetLocalHeader(0);
+    headers.get(1).setDiskNumberStart(1);
+    headers.get(2).setFileName("dir1/my-third-file.txt");
+    headers.get(2).setOffsetLocalHeader(0);
+    headers.get(2).setDiskNumberStart(2);
+
+    File headersFile = writeZipHeaders(zipModel);
+
+    try (RandomAccessFile raf = new RandomAccessFile(headersFile, RandomAccessFileMode.READ.getValue())) {
+      headerReader.readAllHeaders(raf, buildDefaultConfig());
+      fail("Should have thrown ZipException for duplicate offset across forged disk numbers");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("multiple central directory entries point to the same local file header offset");
+    }
+  }
+
+  @Test
+  public void sameOffsetOnDifferentDisksInSplitArchiveIsAllowed() throws IOException {
+    // In a genuine split archive an entry is addressed by (disk, offset): two entries may legitimately
+    // share the same offsetLocalHeader on different disks, so the duplicate-offset guard must key on
+    // (disk, offset) and allow them. Complements the Finding 4 tests so the fix does not over-correct
+    // to an offset-only key that would reject valid split archives.
+    ZipModel zipModel = generateZipModel(3);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+
+    headers.get(0).setOffsetLocalHeader(0);
+    headers.get(0).setDiskNumberStart(0);
+    headers.get(1).setOffsetLocalHeader(0);
+    headers.get(1).setDiskNumberStart(1);
+    headers.get(2).setOffsetLocalHeader(0);
+    headers.get(2).setDiskNumberStart(2);
+
+    File headersFile = writeZipHeaders(zipModel);
+    // The test writer always emits a single-disk (non-split) container; flip the end-of-central-directory
+    // "number of this disk" field so the archive reads back as a genuine split archive.
+    forceNonZeroNumberOfThisDisk(headersFile, 2);
+
+    try (RandomAccessFile raf = new RandomAccessFile(headersFile, RandomAccessFileMode.READ.getValue())) {
+      ZipModel readModel = headerReader.readAllHeaders(raf, buildDefaultConfig());
+      assertThat(readModel.isSplitArchive()).isTrue();
+      assertThat(readModel.getCentralDirectory().getFileHeaders()).hasSize(3);
+    }
+  }
+
+  @Test
+  public void mixedDirectoryAndFileWithSameOffsetAllowsDirectoryRejectsFile() throws IOException {
+    ZipModel zipModel = generateZipModel(3);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+
+    headers.get(0).setFileName("file.txt");
+    headers.get(0).setOffsetLocalHeader(0);
+    headers.get(1).setFileName("dir/");
+    headers.get(1).setOffsetLocalHeader(0);
+    headers.get(2).setFileName("file2.txt");
+    headers.get(2).setOffsetLocalHeader(0);
+
+    File headersFile = writeZipHeaders(zipModel);
+
+    try (RandomAccessFile raf = new RandomAccessFile(headersFile, RandomAccessFileMode.READ.getValue())) {
+      headerReader.readAllHeaders(raf, buildDefaultConfig());
+      fail("Should have thrown ZipException for duplicate file offset");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("multiple central directory entries point to the same local file header offset");
+    }
+  }
+
   private void testWithoutUtf8FileName(String fileName, String entryComment, boolean shouldFileNamesMatch,
                                        boolean unsetUtf8Flag) throws IOException {
     testWithoutUtf8FileName(fileName, entryComment, shouldFileNamesMatch, unsetUtf8Flag, null);
@@ -374,6 +527,7 @@ public class HeaderReaderIT extends AbstractIT {
     for (int i = 0; i < numberOfEntries; i++) {
       zipParameters.setFileNameInZip(FILE_NAME_PREFIX + i);
       FileHeader fileHeader = fileHeaderFactory.generateFileHeader(zipParameters, false, 0, InternalZipConstants.CHARSET_UTF_8, rawIO);
+      fileHeader.setOffsetLocalHeader(i * 1000L);
       fileHeaders.add(fileHeader);
     }
     return fileHeaders;
@@ -422,5 +576,46 @@ public class HeaderReaderIT extends AbstractIT {
       headerWriter.finalizeZipFile(zipModel, splitOutputStream, InternalZipConstants.CHARSET_UTF_8);
       return headersFile;
     }
+  }
+
+  // Rewrites the end-of-central-directory record's "number of this disk" (and "disk where the central
+  // directory starts") fields so a container produced by the single-disk test writer reads back as a
+  // split archive (getNumberOfThisDisk() > 0). Locates the EOCD by scanning for its signature from the
+  // end of the file; only those two 2-byte fields are changed, so the central directory offset/count
+  // remain valid.
+  private void forceNonZeroNumberOfThisDisk(File file, int diskNumber) throws IOException {
+    byte[] bytes;
+    try (RandomAccessFile raf = new RandomAccessFile(file, RandomAccessFileMode.READ.getValue())) {
+      bytes = new byte[(int) raf.length()];
+      raf.readFully(bytes);
+    }
+
+    long signature = HeaderSignature.END_OF_CENTRAL_DIRECTORY.getValue();
+    int eocdOffset = -1;
+    for (int i = bytes.length - 4; i >= 0; i--) {
+      long value = (bytes[i] & 0xFFL)
+          | ((bytes[i + 1] & 0xFFL) << 8)
+          | ((bytes[i + 2] & 0xFFL) << 16)
+          | ((bytes[i + 3] & 0xFFL) << 24);
+      if (value == signature) {
+        eocdOffset = i;
+        break;
+      }
+    }
+    assertThat(eocdOffset).isGreaterThanOrEqualTo(0);
+
+    // numberOfThisDisk is the first 2-byte field after the 4-byte signature; the next 2 bytes are
+    // numberOfThisDiskStartOfCentralDir. Set both so the archive is recognised as split.
+    writeShortLittleEndian(bytes, eocdOffset + 4, diskNumber);
+    writeShortLittleEndian(bytes, eocdOffset + 6, diskNumber);
+
+    try (RandomAccessFile raf = new RandomAccessFile(file, RandomAccessFileMode.WRITE.getValue())) {
+      raf.write(bytes);
+    }
+  }
+
+  private void writeShortLittleEndian(byte[] bytes, int offset, int value) {
+    bytes[offset] = (byte) (value & 0xFF);
+    bytes[offset + 1] = (byte) ((value >> 8) & 0xFF);
   }
 }

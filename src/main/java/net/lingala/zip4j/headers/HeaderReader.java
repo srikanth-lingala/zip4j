@@ -41,7 +41,9 @@ import java.io.RandomAccessFile;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static net.lingala.zip4j.headers.HeaderUtil.decodeStringWithCharset;
 import static net.lingala.zip4j.util.BitUtils.isBitSet;
@@ -135,6 +137,7 @@ public class HeaderReader {
   private CentralDirectory readCentralDirectory(RandomAccessFile zip4jRaf, RawIO rawIO, Charset charset) throws IOException {
     CentralDirectory centralDirectory = new CentralDirectory();
     List<FileHeader> fileHeaders = new ArrayList<>();
+    Set<String> seenOffsets = new HashSet<>();
 
     long offSetStartCentralDir = HeaderUtil.getOffsetStartOfCentralDirectory(zipModel);
     long centralDirEntryCount = getNumberOfEntriesInCentralDirectory(zipModel);
@@ -203,6 +206,25 @@ public class HeaderReader {
       readExtraDataRecords(zip4jRaf, fileHeader);
       readZip64ExtendedInfo(fileHeader, rawIO);
       readAesExtraDataRecord(fileHeader, rawIO);
+
+      // Reject central-directory entries that resolve to the same local file header: that is how a
+      // decompression bomb re-inflates a single payload many times (Finding 4). The dedup key MUST
+      // mirror how extraction locates an entry's data. For a non-split archive the disk number is
+      // ignored and only offsetLocalHeader is used to seek (see UnzipUtil#createSplitInputStream and
+      // ZipStandardSplitFileInputStream#prepareExtractionForFileHeader), so the key must ignore it too.
+      // diskNumberStart is attacker-controlled (read raw from each CD entry above), so keying on
+      // diskNumberStart + offset for a non-split archive would let an attacker give each duplicate CD
+      // entry a distinct disk number to slip past this guard while every entry still extracts the same
+      // bytes. Only genuine split archives address an entry by (disk, offset), so include the disk only
+      // then; a forged "split" single-file archive is independently rejected before extraction
+      // (ZipFile#verifyAllSplitFilesOfZipExists).
+      String offsetKey = zipModel.isSplitArchive()
+          ? fileHeader.getDiskNumberStart() + ":" + fileHeader.getOffsetLocalHeader()
+          : String.valueOf(fileHeader.getOffsetLocalHeader());
+      if (!fileHeader.isDirectory() && !seenOffsets.add(offsetKey)) {
+        throw new ZipException("Corrupt zip file: multiple central directory entries point to the same local file header offset: "
+            + fileHeader.getOffsetLocalHeader() + " on disk " + fileHeader.getDiskNumberStart());
+      }
 
       if (fileCommentLength > 0) {
         byte[] fileCommentBuff = new byte[fileCommentLength];
