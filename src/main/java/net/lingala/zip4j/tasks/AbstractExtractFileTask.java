@@ -21,6 +21,7 @@ import java.nio.file.Paths;
 import java.util.regex.Matcher;
 
 import static net.lingala.zip4j.util.InternalZipConstants.FILE_SEPARATOR;
+import static net.lingala.zip4j.util.InternalZipConstants.MAX_ENTRY_PATH_DEPTH;
 
 public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
 
@@ -45,6 +46,8 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
     if (!outputPath.endsWith(FILE_SEPARATOR)) {
       outputPath += FILE_SEPARATOR;
     }
+
+    assertEntryPathDepth(fileHeader);
 
     File outputFile = determineOutputFile(fileHeader, outputPath, newFileName);
     progressMonitor.setFileName(outputFile.getAbsolutePath());
@@ -92,6 +95,25 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
     if (!outputFileCanonicalPath.startsWith(outputCanonicalPath)) {
       throw new ZipException("illegal file name that breaks out of the target directory: "
           + fileHeader.getFileName());
+    }
+  }
+
+  private void assertEntryPathDepth(FileHeader fileHeader) throws ZipException {
+    String fileName = fileHeader.getFileName();
+    if (fileName == null) {
+      return;
+    }
+
+    int depth = 0;
+    for (int i = 0; i < fileName.length(); i++) {
+      char c = fileName.charAt(i);
+      if (c == '/' || c == '\\') {
+        depth++;
+        if (depth > MAX_ENTRY_PATH_DEPTH) {
+          throw new ZipException("Entry path depth " + depth + " exceeds maximum allowed depth of "
+              + MAX_ENTRY_PATH_DEPTH + ": " + fileName.substring(0, Math.min(fileName.length(), 200)));
+        }
+      }
     }
   }
 
