@@ -100,7 +100,7 @@ public class CraftedZip {
     return crc32.getValue();
   }
 
-  private static byte[] deflate(byte[] content) {
+  public static byte[] deflate(byte[] content) {
     Deflater deflater = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
     deflater.setInput(content);
     deflater.finish();

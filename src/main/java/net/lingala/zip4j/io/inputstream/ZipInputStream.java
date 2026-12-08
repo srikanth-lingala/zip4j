@@ -57,6 +57,8 @@ public class ZipInputStream extends InputStream {
   private Zip4jConfig zip4jConfig;
   private boolean streamClosed = false;
   private boolean entryEOFReached = false;
+  private long maxEntrySize;
+  private long entryBytesRead;
 
   public ZipInputStream(InputStream inputStream) {
     this(inputStream, (char[]) null, (Charset) null);
@@ -141,6 +143,8 @@ public class ZipInputStream extends InputStream {
 
     this.decompressedInputStream = initializeEntryInputStream(localFileHeader);
     this.entryEOFReached = false;
+    this.maxEntrySize = determineMaxEntrySize(localFileHeader);
+    this.entryBytesRead = 0;
     return localFileHeader;
   }
 
@@ -187,6 +191,7 @@ public class ZipInputStream extends InputStream {
       if (readLen == -1) {
         endOfCompressedDataReached();
       } else {
+        assertEntryIsWithinDeclaredSize(readLen);
         crc32.update(b, off, readLen);
       }
 
@@ -307,6 +312,22 @@ public class ZipInputStream extends InputStream {
         > localFileHeader.getCompressedSize() - getEncryptionHeaderSize(localFileHeader)) {
       throw new ZipException("Corrupt zip file: stored entry " + localFileHeader.getFileName()
           + " is larger than its compressed size");
+    }
+  }
+
+  // When streaming an entry with a data descriptor, the size is only known after the data has been read
+  private long determineMaxEntrySize(LocalFileHeader localFileHeader) {
+    if (localFileHeader.isDataDescriptorExists() && !canSkipExtendedLocalFileHeader) {
+      return Long.MAX_VALUE;
+    }
+    return localFileHeader.getUncompressedSize();
+  }
+
+  private void assertEntryIsWithinDeclaredSize(int readLen) throws ZipException {
+    entryBytesRead += readLen;
+    if (entryBytesRead > maxEntrySize) {
+      throw new ZipException("Entry " + localFileHeader.getFileName() + " is larger than its declared size of "
+          + maxEntrySize + " bytes");
     }
   }
 
