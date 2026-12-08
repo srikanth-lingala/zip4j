@@ -25,6 +25,8 @@ import static net.lingala.zip4j.util.InternalZipConstants.MAX_ENTRY_PATH_DEPTH;
 
 public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
 
+  private static final int MAX_SYMLINK_TARGET_LENGTH = 65536;
+
   private final ZipModel zipModel;
   private final UnzipParameters unzipParameters;
 
@@ -156,21 +158,7 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
 
     Path linkTarget = Paths.get(symLinkPath);
 
-    // Validate that the symlink target does not escape the extraction root.
-    // Absolute targets always escape. Relative targets are resolved against
-    // the link's parent directory and normalized to remove ".." segments;
-    // the result must start with the canonical output root.
-    if (linkTarget.isAbsolute()) {
-      throw new ZipException("Symlink target is an absolute path outside the target directory: "
-          + fileHeader.getFileName());
-    }
-
-    Path outputRoot = new File(outputPath).getCanonicalFile().toPath();
-    Path resolvedTarget = outputFile.getParentFile().getCanonicalFile().toPath().resolve(linkTarget).normalize();
-    if (!resolvedTarget.startsWith(outputRoot)) {
-      throw new ZipException("Symlink target breaks out of the target directory: "
-          + fileHeader.getFileName());
-    }
+    assertSymLinkTargetIsInsideOutputDirectory(linkTarget, outputFile, outputPath, fileHeader);
 
     try {
       if (outputFile.exists()) {
@@ -186,7 +174,31 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
     }
   }
 
-  private static final int MAX_SYMLINK_TARGET_LENGTH = 65536;
+  private void assertSymLinkTargetIsInsideOutputDirectory(Path linkTarget, File outputFile, String outputPath,
+                                                          FileHeader fileHeader) throws IOException {
+    if (linkTarget.getRoot() != null) {
+      throw new ZipException("Symlink target is an absolute path outside the target directory: "
+          + fileHeader.getFileName());
+    }
+
+    // A ".." after a name can climb out through another symlink, so only leading ".." segments are allowed
+    boolean hasName = false;
+    boolean hasParentReferenceAfterName = false;
+    for (Path segment : linkTarget) {
+      if ("..".equals(segment.toString())) {
+        hasParentReferenceAfterName |= hasName;
+      } else if (!".".equals(segment.toString())) {
+        hasName = true;
+      }
+    }
+
+    Path outputRoot = new File(outputPath).getCanonicalFile().toPath();
+    Path resolvedTarget = outputFile.getParentFile().getCanonicalFile().toPath().resolve(linkTarget).normalize();
+    if (hasParentReferenceAfterName || !resolvedTarget.startsWith(outputRoot)) {
+      throw new ZipException("Symlink target breaks out of the target directory: "
+          + fileHeader.getFileName());
+    }
+  }
 
   private byte[] readCompleteEntry(ZipInputStream zipInputStream, FileHeader fileHeader,
                                    ProgressMonitor progressMonitor) throws IOException {

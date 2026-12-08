@@ -121,6 +121,22 @@ public class SymlinkExtractionSecurityIT extends AbstractIT {
     assertThat(linkExists("good.link")).isTrue();
   }
 
+  @Test
+  public void extractAllRejectsChainedSymlinksThatEscapeRoot() throws IOException {
+    // "b -> a/.." looks like it stays in the root, but resolves to the root's parent once "a -> ." exists
+    createArchiveWithSymlink("a", ".");
+    ZipFile zipFile = createArchiveWithSymlink("b", "a/..");
+
+    try {
+      zipFile.extractAll(outputFolder.getPath());
+      fail("Expected ZipException: chained symlinks escaping the root must be rejected");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("breaks out of the target directory");
+    }
+
+    assertThat(linkExists("b")).isFalse();
+  }
+
   // --- helpers --------------------------------------------------------------
 
   /**
