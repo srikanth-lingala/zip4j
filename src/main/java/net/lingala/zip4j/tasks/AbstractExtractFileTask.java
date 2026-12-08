@@ -164,9 +164,15 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
     }
   }
 
+  private static final int MAX_SYMLINK_TARGET_LENGTH = 65536;
+
   private byte[] readCompleteEntry(ZipInputStream zipInputStream, FileHeader fileHeader,
                                    ProgressMonitor progressMonitor) throws IOException {
-    byte[] b = new byte[(int) fileHeader.getUncompressedSize()];
+    long uncompressedSize = fileHeader.getUncompressedSize();
+    if (uncompressedSize <= 0 || uncompressedSize > MAX_SYMLINK_TARGET_LENGTH) {
+      throw new ZipException("Invalid symlink target size: " + uncompressedSize);
+    }
+    byte[] b = new byte[(int) uncompressedSize];
     int readLength = zipInputStream.read(b);
 
     if (readLength != b.length) {
