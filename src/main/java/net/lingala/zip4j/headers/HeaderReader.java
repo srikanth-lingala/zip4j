@@ -256,17 +256,8 @@ public class HeaderReader {
       readZip64ExtendedInfo(fileHeader, rawIO);
       readAesExtraDataRecord(fileHeader, rawIO);
 
-      // Reject central-directory entries that resolve to the same local file header: that is how a
-      // decompression bomb re-inflates a single payload many times (Finding 4). The dedup key MUST
-      // mirror how extraction locates an entry's data. For a non-split archive the disk number is
-      // ignored and only offsetLocalHeader is used to seek (see UnzipUtil#createSplitInputStream and
-      // ZipStandardSplitFileInputStream#prepareExtractionForFileHeader), so the key must ignore it too.
-      // diskNumberStart is attacker-controlled (read raw from each CD entry above), so keying on
-      // diskNumberStart + offset for a non-split archive would let an attacker give each duplicate CD
-      // entry a distinct disk number to slip past this guard while every entry still extracts the same
-      // bytes. Only genuine split archives address an entry by (disk, offset), so include the disk only
-      // then; a forged "split" single-file archive is independently rejected before extraction
-      // (ZipFile#verifyAllSplitFilesOfZipExists).
+      // Entries sharing a local file header re-inflate the same data (decompression bomb). Extraction ignores
+      // the disk number for non-split archives, so the key must too or forged disk numbers bypass this check.
       String offsetKey = zipModel.isSplitArchive()
           ? fileHeader.getDiskNumberStart() + ":" + fileHeader.getOffsetLocalHeader()
           : String.valueOf(fileHeader.getOffsetLocalHeader());
