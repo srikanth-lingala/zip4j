@@ -1,6 +1,7 @@
 package net.lingala.zip4j.testutils;
 
 import net.lingala.zip4j.ZipFile;
+import net.lingala.zip4j.model.UnzipParameters;
 import net.lingala.zip4j.model.ZipParameters;
 import net.lingala.zip4j.progress.ProgressMonitor;
 import net.lingala.zip4j.util.CrcUtil;
@@ -35,6 +36,22 @@ public class ZipFileVerifier {
   public static void verifyZipFileByExtractingAllFiles(File zipFileToExtract, char[] password, File outputFolder,
                                                        int expectedNumberOfEntries, boolean verifyFileContents, Charset charset)
       throws IOException {
+    verifyZipFileByExtractingAllFiles(zipFileToExtract, password, outputFolder, expectedNumberOfEntries,
+        verifyFileContents, charset, new UnzipParameters());
+  }
+
+  public static void verifyZipFileWithOutsideSymlinksByExtractingAllFiles(File zipFileToExtract, File outputFolder,
+                                                       int expectedNumberOfEntries) throws IOException {
+    UnzipParameters unzipParameters = new UnzipParameters();
+    unzipParameters.setAllowSymbolicLinksOutsideOutputDirectory(true);
+    verifyZipFileByExtractingAllFiles(zipFileToExtract, null, outputFolder, expectedNumberOfEntries, false,
+        InternalZipConstants.CHARSET_UTF_8, unzipParameters);
+  }
+
+  private static void verifyZipFileByExtractingAllFiles(File zipFileToExtract, char[] password, File outputFolder,
+                                                        int expectedNumberOfEntries, boolean verifyFileContents,
+                                                        Charset charset, UnzipParameters unzipParameters)
+      throws IOException {
 
     assertThat(zipFileToExtract).isNotNull();
     assertThat(zipFileToExtract).exists();
@@ -45,7 +62,7 @@ public class ZipFileVerifier {
       zipFile.setCharset(charset);
     }
 
-    zipFile.extractAll(outputFolder.getPath());
+    zipFile.extractAll(outputFolder.getPath(), unzipParameters);
     assertThat(zipFile.getFileHeaders().size()).as("Number of file headers").isEqualTo(expectedNumberOfEntries);
 
     ZipParameters zipParameters = new ZipParameters();

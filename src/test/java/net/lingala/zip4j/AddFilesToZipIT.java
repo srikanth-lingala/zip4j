@@ -45,6 +45,7 @@ import static net.lingala.zip4j.testutils.TestUtils.createSymlink;
 import static net.lingala.zip4j.testutils.TestUtils.getFileNamesOfFiles;
 import static net.lingala.zip4j.testutils.TestUtils.getTestFileFromResources;
 import static net.lingala.zip4j.testutils.ZipFileVerifier.verifyZipFileByExtractingAllFiles;
+import static net.lingala.zip4j.testutils.ZipFileVerifier.verifyZipFileWithOutsideSymlinksByExtractingAllFiles;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
@@ -988,7 +989,7 @@ public class AddFilesToZipIT extends AbstractIT {
 
     assertThat(zipFile.getFileHeaders()).hasSize(1);
     assertThat(zipFile.getFileHeaders().get(0).getFileName()).isEqualTo(symlink.getName());
-    verifyZipFileByExtractingAllFiles(generatedZipFile, null, outputFolder, 1, false);
+    verifyZipFileWithOutsideSymlinksByExtractingAllFiles(generatedZipFile, outputFolder, 1);
 
     verifyGeneratedSymlink(symlink, targetFile);
   }
@@ -1024,7 +1025,7 @@ public class AddFilesToZipIT extends AbstractIT {
     assertThat(fileHeaders).hasSize(2);
     assertThat(fileHeaders.get(0).getFileName()).isEqualTo(symlink.getName());
     assertThat(fileHeaders.get(1).getFileName()).isEqualTo(targetFile.getName());
-    verifyZipFileByExtractingAllFiles(generatedZipFile, null, outputFolder, 2, false);
+    verifyZipFileWithOutsideSymlinksByExtractingAllFiles(generatedZipFile, outputFolder, 2);
 
     verifyGeneratedSymlink(symlink, targetFile);
     File generatedTargetFile = Paths.get(outputFolder.getAbsolutePath(), targetFile.getName()).toFile();
@@ -1040,7 +1041,7 @@ public class AddFilesToZipIT extends AbstractIT {
 
     zipFile.addFolder(testFolder, zipParameters);
 
-    verifyZipFileByExtractingAllFiles(generatedZipFile, null, outputFolder, 6, false);
+    verifyZipFileWithOutsideSymlinksByExtractingAllFiles(generatedZipFile, outputFolder, 6);
     verifyFileNamesInZip(zipFile,
             "test-folder/",
             "test-folder/symlink.link",
@@ -1078,7 +1079,7 @@ public class AddFilesToZipIT extends AbstractIT {
 
     zipFile.addFolder(testFolder, zipParameters);
 
-    verifyZipFileByExtractingAllFiles(generatedZipFile, null, outputFolder, 9, false);
+    verifyZipFileWithOutsideSymlinksByExtractingAllFiles(generatedZipFile, outputFolder, 9);
     verifyFileNamesInZip(zipFile,
             "test-folder/",
             "test-folder/symlink.link",
@@ -1101,7 +1102,7 @@ public class AddFilesToZipIT extends AbstractIT {
 
     zipFile.addFolder(testFolder, zipParameters);
 
-    verifyZipFileByExtractingAllFiles(generatedZipFile, null, outputFolder, 8, false);
+    verifyZipFileWithOutsideSymlinksByExtractingAllFiles(generatedZipFile, outputFolder, 8);
     verifyFileNamesInZip(zipFile,
             "symlink.link",
             "sample.pdf",
@@ -1125,7 +1126,7 @@ public class AddFilesToZipIT extends AbstractIT {
 
     assertThat(zipFile.getFileHeaders()).hasSize(1);
     assertThat(zipFile.getFileHeaders().get(0).getFileName()).isEqualTo(symlink.getName());
-    verifyZipFileByExtractingAllFiles(generatedZipFile, null, outputFolder, 1, false);
+    verifyZipFileWithOutsideSymlinksByExtractingAllFiles(generatedZipFile, outputFolder, 1);
     verifyGeneratedSymlink(symlink, targetFile);
   }
 
@@ -1159,7 +1160,7 @@ public class AddFilesToZipIT extends AbstractIT {
 
     zipFile.addFolder(testFolder, zipParameters);
 
-    verifyZipFileByExtractingAllFiles(generatedZipFile, null, outputFolder, 6, false);
+    verifyZipFileWithOutsideSymlinksByExtractingAllFiles(generatedZipFile, outputFolder, 6);
     verifyFileNamesInZip(zipFile,
             "test-folder/",
             "test-folder/symlink.link",

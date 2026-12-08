@@ -1,6 +1,7 @@
 package net.lingala.zip4j;
 
 import net.lingala.zip4j.exception.ZipException;
+import net.lingala.zip4j.model.UnzipParameters;
 import net.lingala.zip4j.model.ZipParameters;
 import net.lingala.zip4j.model.ZipParameters.SymbolicLinkAction;
 import org.junit.Test;
@@ -110,18 +111,6 @@ public class SymlinkExtractionSecurityIT extends AbstractIT {
   }
 
   @Test
-  public void extractAllAllowsRelativeSymlinkWhenOutputPathContainsASymlink() throws IOException {
-    ZipFile zipFile = createArchiveWithSymlink("good.link", "target.txt");
-    Files.createDirectories(outputFolder.toPath());
-    Path aliasOfOutputFolder = Paths.get(temporaryFolder.getRoot().getAbsolutePath(), "output-alias");
-    Files.createSymbolicLink(aliasOfOutputFolder, outputFolder.toPath().toAbsolutePath());
-
-    zipFile.extractAll(aliasOfOutputFolder.toString());
-
-    assertThat(linkExists("good.link")).isTrue();
-  }
-
-  @Test
   public void extractAllRejectsChainedSymlinksThatEscapeRoot() throws IOException {
     // "b -> a/.." looks like it stays in the root, but resolves to the root's parent once "a -> ." exists
     createArchiveWithSymlink("a", ".");
@@ -135,6 +124,40 @@ public class SymlinkExtractionSecurityIT extends AbstractIT {
     }
 
     assertThat(linkExists("b")).isFalse();
+  }
+
+  @Test
+  public void extractAllAllowsRelativeSymlinkWhenOutputPathContainsASymlink() throws IOException {
+    ZipFile zipFile = createArchiveWithSymlink("good.link", "target.txt");
+    Files.createDirectories(outputFolder.toPath());
+    Path aliasOfOutputFolder = Paths.get(temporaryFolder.getRoot().getAbsolutePath(), "output-alias");
+    Files.createSymbolicLink(aliasOfOutputFolder, outputFolder.toPath().toAbsolutePath());
+
+    zipFile.extractAll(aliasOfOutputFolder.toString());
+
+    assertThat(linkExists("good.link")).isTrue();
+  }
+
+  @Test
+  public void extractAllWithOptInStillRefusesToWriteThroughAnOutsideSymlink() throws IOException {
+    File outsideTarget = new File(temporaryFolder.getRoot(), "outside-target.txt");
+    UnzipParameters unzipParameters = new UnzipParameters();
+    unzipParameters.setAllowSymbolicLinksOutsideOutputDirectory(true);
+    createArchiveWithSymlink("sample_text1.txt", outsideTarget.getAbsolutePath())
+        .extractAll(outputFolder.getPath(), unzipParameters);
+    assertThat(linkExists("sample_text1.txt")).isTrue();
+
+    ZipFile regularFileZip = new ZipFile(new File(temporaryFolder.getRoot(), "regular.zip"));
+    regularFileZip.addFile(getTestFileFromResources("sample_text1.txt"));
+
+    try {
+      regularFileZip.extractAll(outputFolder.getPath(), unzipParameters);
+      fail("Expected ZipException: must not write through a symlink even when outside symlinks are allowed");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("existing symlink");
+    }
+
+    assertThat(outsideTarget).doesNotExist();
   }
 
   // --- helpers --------------------------------------------------------------

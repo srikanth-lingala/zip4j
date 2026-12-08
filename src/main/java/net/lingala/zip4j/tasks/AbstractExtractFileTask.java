@@ -158,7 +158,9 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
 
     Path linkTarget = Paths.get(symLinkPath);
 
-    assertSymLinkTargetIsInsideOutputDirectory(linkTarget, outputFile, outputPath, fileHeader);
+    if (!unzipParameters.isAllowSymbolicLinksOutsideOutputDirectory()) {
+      assertSymLinkTargetIsInsideOutputDirectory(linkTarget, outputFile, outputPath, fileHeader);
+    }
 
     try {
       if (outputFile.exists()) {
