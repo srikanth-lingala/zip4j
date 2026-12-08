@@ -391,6 +391,14 @@ public class HeaderReader {
     //44 is the size of fixed variables in this record
     long extDataSecSize = zip64EndOfCentralDirectoryRecord.getSizeOfZip64EndCentralDirectoryRecord() - 44;
     if (extDataSecSize > 0) {
+      long remainingBytes = zip4jRaf.length() - zip4jRaf.getFilePointer();
+      if (extDataSecSize > remainingBytes) {
+        throw new ZipException("Invalid zip64 extensible data sector size: claimed " + extDataSecSize
+            + " bytes but only " + remainingBytes + " bytes remaining in file");
+      }
+      if (extDataSecSize > Integer.MAX_VALUE) {
+        throw new ZipException("Zip64 extensible data sector size too large: " + extDataSecSize);
+      }
       byte[] extDataSecRecBuf = new byte[(int) extDataSecSize];
       zip4jRaf.readFully(extDataSecRecBuf);
       zip64EndOfCentralDirectoryRecord.setExtensibleDataSector(extDataSecRecBuf);
