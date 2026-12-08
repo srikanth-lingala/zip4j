@@ -203,6 +203,12 @@ public class FileUtils {
     return splitZipFiles;
   }
 
+  // Only the platform separator is converted. Elsewhere a backslash is part of a name, and turning it into a
+  // separator could create path traversal entries, for example from a folder named "..\\..\\dir"
+  private static String toZipFileSeparators(String path) {
+    return path.replace(FILE_SEPARATOR, ZIP_FILE_SEPARATOR);
+  }
+
   public static String getRelativeFileName(File fileToAdd, ZipParameters zipParameters) throws ZipException {
 
     String fileName;
@@ -236,11 +242,11 @@ public class FileUtils {
         File tmpFile = new File(fileCanonicalPath);
 
         if (tmpFile.isDirectory()) {
-          tmpFileName = tmpFileName.replaceAll("\\\\", ZIP_FILE_SEPARATOR);
+          tmpFileName = toZipFileSeparators(tmpFileName);
           tmpFileName += ZIP_FILE_SEPARATOR;
         } else {
           String bkFileName = tmpFileName.substring(0, tmpFileName.lastIndexOf(tmpFile.getName()));
-          bkFileName = bkFileName.replaceAll("\\\\", ZIP_FILE_SEPARATOR);
+          bkFileName = toZipFileSeparators(bkFileName);
           tmpFileName = bkFileName + getNameOfFileInZip(tmpFile, zipParameters.getFileNameInZip());
         }
 
