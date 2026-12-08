@@ -166,7 +166,7 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
     }
 
     Path outputRoot = new File(outputPath).getCanonicalFile().toPath();
-    Path resolvedTarget = outputFile.toPath().getParent().resolve(linkTarget).normalize();
+    Path resolvedTarget = outputFile.getParentFile().getCanonicalFile().toPath().resolve(linkTarget).normalize();
     if (!resolvedTarget.startsWith(outputRoot)) {
       throw new ZipException("Symlink target breaks out of the target directory: "
           + fileHeader.getFileName());

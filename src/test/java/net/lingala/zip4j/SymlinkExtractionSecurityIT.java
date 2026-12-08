@@ -109,6 +109,18 @@ public class SymlinkExtractionSecurityIT extends AbstractIT {
         .isEqualTo("original");
   }
 
+  @Test
+  public void extractAllAllowsRelativeSymlinkWhenOutputPathContainsASymlink() throws IOException {
+    ZipFile zipFile = createArchiveWithSymlink("good.link", "target.txt");
+    Files.createDirectories(outputFolder.toPath());
+    Path aliasOfOutputFolder = Paths.get(temporaryFolder.getRoot().getAbsolutePath(), "output-alias");
+    Files.createSymbolicLink(aliasOfOutputFolder, outputFolder.toPath().toAbsolutePath());
+
+    zipFile.extractAll(aliasOfOutputFolder.toString());
+
+    assertThat(linkExists("good.link")).isTrue();
+  }
+
   // --- helpers --------------------------------------------------------------
 
   /**
