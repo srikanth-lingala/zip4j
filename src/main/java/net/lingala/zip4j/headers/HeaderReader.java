@@ -41,6 +41,8 @@ import java.io.RandomAccessFile;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -54,6 +56,7 @@ import static net.lingala.zip4j.util.InternalZipConstants.MAX_TOTAL_CD_STRING_BY
 import static net.lingala.zip4j.util.InternalZipConstants.MAX_EXTRA_DATA_RECORDS_PER_ENTRY;
 import static net.lingala.zip4j.util.InternalZipConstants.DEFAULT_MAX_TOTAL_EXTRA_FIELD_SIZE;
 import static net.lingala.zip4j.util.InternalZipConstants.MIN_CENTRAL_DIRECTORY_ENTRY_SIZE;
+import static net.lingala.zip4j.util.InternalZipConstants.MIN_LOCAL_FILE_HEADER_SIZE;
 import static net.lingala.zip4j.util.InternalZipConstants.ZIP4J_DEFAULT_CHARSET;
 import static net.lingala.zip4j.util.InternalZipConstants.ZIP_64_NUMBER_OF_ENTRIES_LIMIT;
 import static net.lingala.zip4j.util.InternalZipConstants.ZIP_64_SIZE_LIMIT;
@@ -287,6 +290,7 @@ public class HeaderReader {
       fileHeaders.add(fileHeader);
     }
 
+    assertEntriesDoNotOverlap(fileHeaders);
     centralDirectory.setFileHeaders(fileHeaders);
 
     DigitalSignature digitalSignature = new DigitalSignature();
@@ -302,6 +306,45 @@ public class HeaderReader {
     }
 
     return centralDirectory;
+  }
+
+  // Entries with overlapping data re-inflate the same bytes (decompression bomb)
+  private void assertEntriesDoNotOverlap(List<FileHeader> fileHeaders) throws ZipException {
+    List<FileHeader> entriesWithData = new ArrayList<>();
+    for (FileHeader fileHeader : fileHeaders) {
+      if (fileHeader.getCompressedSize() < 0 || fileHeader.getOffsetLocalHeader() < 0) {
+        throw new ZipException("Corrupt zip file: invalid size or offset for entry: " + fileHeader.getFileName());
+      }
+      if (fileHeader.getCompressedSize() > 0) {
+        entriesWithData.add(fileHeader);
+      }
+    }
+
+    // Offsets are relative to a disk only in split archives. Extraction ignores the disk number otherwise.
+    final boolean isSplitArchive = zipModel.isSplitArchive();
+    Collections.sort(entriesWithData, new Comparator<FileHeader>() {
+      @Override
+      public int compare(FileHeader first, FileHeader second) {
+        if (isSplitArchive && first.getDiskNumberStart() != second.getDiskNumberStart()) {
+          return Integer.compare(first.getDiskNumberStart(), second.getDiskNumberStart());
+        }
+        return Long.compare(first.getOffsetLocalHeader(), second.getOffsetLocalHeader());
+      }
+    });
+
+    for (int i = 1; i < entriesWithData.size(); i++) {
+      FileHeader previous = entriesWithData.get(i - 1);
+      FileHeader current = entriesWithData.get(i);
+      if (isSplitArchive && previous.getDiskNumberStart() != current.getDiskNumberStart()) {
+        continue;
+      }
+
+      long spaceForData = current.getOffsetLocalHeader() - previous.getOffsetLocalHeader() - MIN_LOCAL_FILE_HEADER_SIZE;
+      if (previous.getCompressedSize() > spaceForData) {
+        throw new ZipException("Corrupt zip file: data of entry " + previous.getFileName()
+            + " overlaps entry " + current.getFileName());
+      }
+    }
   }
 
   private void readExtraDataRecords(RandomAccessFile zip4jRaf, FileHeader fileHeader)

@@ -134,6 +134,7 @@ public class ZipInputStream extends InputStream {
       // to determine if an entry is directory is to check if the file name has a trailing forward slash "/"
       localFileHeader.setDirectory(fileHeader.isDirectory());
       canSkipExtendedLocalFileHeader = true;
+      assertStoredEntryFitsCompressedSize(localFileHeader);
     } else {
       canSkipExtendedLocalFileHeader = false;
     }
@@ -295,6 +296,17 @@ public class ZipInputStream extends InputStream {
         && localFileHeader.getUncompressedSize() < 0) {
       throw new IOException("Invalid local file header for: " + localFileHeader.getFileName()
           + ". Uncompressed size has to be set for entry of compression type store which is not a directory");
+    }
+  }
+
+  // A stored entry is read by its uncompressed size, which must not reach beyond the entry's own data
+  private void assertStoredEntryFitsCompressedSize(LocalFileHeader localFileHeader) throws ZipException {
+    if (getCompressionMethod(localFileHeader) == CompressionMethod.STORE
+        && localFileHeader.getUncompressedSize() > 0
+        && localFileHeader.getUncompressedSize()
+        > localFileHeader.getCompressedSize() - getEncryptionHeaderSize(localFileHeader)) {
+      throw new ZipException("Corrupt zip file: stored entry " + localFileHeader.getFileName()
+          + " is larger than its compressed size");
     }
   }
 

@@ -80,6 +80,7 @@ public final class InternalZipConstants {
 
   // Minimum size of a central directory entry: 46 bytes fixed header + 1 byte filename
   public static final int MIN_CENTRAL_DIRECTORY_ENTRY_SIZE = 47;
+  public static final int MIN_LOCAL_FILE_HEADER_SIZE = 30;
 
   public static final String SEVEN_ZIP_SPLIT_FILE_EXTENSION_PATTERN = ".zip.001";
 

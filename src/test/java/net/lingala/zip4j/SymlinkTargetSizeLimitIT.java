@@ -26,8 +26,8 @@ import static org.assertj.core.api.Assertions.fail;
  * non-positive sizes, throwing a {@link ZipException} before allocating.
  *
  * <p>The malicious archive is produced by building a structurally valid single-symlink archive with
- * zip4j (a small, real target), then rewriting the central-directory file header's uncompressed-size
- * field to exceed the cap — this is the field {@code readCompleteEntry} reads, since extraction
+ * zip4j (a small, real target), then rewriting the central-directory file header's size
+ * fields to exceed the cap — the uncompressed size is the field {@code readCompleteEntry} reads, since extraction
  * iterates the central-directory headers. The local file header is left untouched (extraction only
  * compares file names between the two), so the archive still parses and reaches the guard.
  */
@@ -41,14 +41,14 @@ public class SymlinkTargetSizeLimitIT extends AbstractIT {
   private static final int EOCD_CD_OFFSET_FIELD = 16; // offset within the EOCD of the "offset of CD" field
 
   private static final int CD_FILE_HEADER_SIGNATURE = 0x02014b50;
-  private static final int CD_UNCOMPRESSED_SIZE_OFFSET = 24; // offset within a CD file header of the uncompressed size
+  private static final int CD_COMPRESSED_SIZE_OFFSET = 20; // the uncompressed size field follows it
 
   @Test
   public void extractAllRejectsSymlinkEntryDeclaringOversizedTarget() throws IOException {
     createArchiveWithSymlink("evil.link", "target.txt");
 
     long oversized = MAX_SYMLINK_TARGET_LENGTH + 1L; // 65537
-    setCentralDirectoryUncompressedSize(generatedZipFile, oversized);
+    setCentralDirectorySizes(generatedZipFile, oversized);
 
     try {
       new ZipFile(generatedZipFile).extractAll(outputFolder.getPath());
@@ -90,11 +90,11 @@ public class SymlinkTargetSizeLimitIT extends AbstractIT {
   }
 
   /**
-   * Rewrites the uncompressed-size field of the (single) central-directory file header. Locates the
+   * Rewrites both size fields of the (single) central-directory file header, which are equal for a stored entry. Locates the
    * central directory via the EOCD record at the end of the file — valid because zip4j writes no
    * archive comment and the small archive is not zip64.
    */
-  private void setCentralDirectoryUncompressedSize(File zip, long uncompressedSize) throws IOException {
+  private void setCentralDirectorySizes(File zip, long size) throws IOException {
     try (RandomAccessFile raf = new RandomAccessFile(zip, "rw")) {
       long eocdOffset = raf.length() - EOCD_SIZE;
       raf.seek(eocdOffset);
@@ -106,8 +106,9 @@ public class SymlinkTargetSizeLimitIT extends AbstractIT {
       raf.seek(cdOffset);
       assertThat(readIntLE(raf)).as("central directory file header signature").isEqualTo(CD_FILE_HEADER_SIGNATURE);
 
-      raf.seek(cdOffset + CD_UNCOMPRESSED_SIZE_OFFSET);
-      writeIntLE(raf, (int) uncompressedSize);
+      raf.seek(cdOffset + CD_COMPRESSED_SIZE_OFFSET);
+      writeIntLE(raf, (int) size);
+      writeIntLE(raf, (int) size);
     }
   }
 
