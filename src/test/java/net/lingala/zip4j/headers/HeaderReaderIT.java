@@ -26,8 +26,10 @@ import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
+import static net.lingala.zip4j.util.InternalZipConstants.MAX_FILE_NAME_LENGTH;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
@@ -244,6 +246,166 @@ public class HeaderReaderIT extends AbstractIT {
       assertThat(readLocalFileHeader).isNotNull();
       assertThat(readLocalFileHeader.getCompressedSize()).isEqualTo(entrySize);
       assertThat(readLocalFileHeader.getUncompressedSize()).isEqualTo(entrySize);
+    }
+  }
+
+  @Test
+  public void testReadAllWithFileNameAtMaxLengthSucceeds() throws IOException {
+    char[] chars = new char[MAX_FILE_NAME_LENGTH];
+    Arrays.fill(chars, 'a');
+    String longName = new String(chars);
+
+    ZipModel actualZipModel = generateZipModel(1);
+    actualZipModel.getCentralDirectory().getFileHeaders().get(0).setFileName(longName);
+    File headersFile = writeZipHeaders(actualZipModel);
+    actualZipModel.setZipFile(headersFile);
+
+    try (RandomAccessFile randomAccessFile = initializeRandomAccessFile(actualZipModel.getZipFile())) {
+      ZipModel readZipModel = headerReader.readAllHeaders(randomAccessFile, buildDefaultConfig());
+      assertThat(readZipModel.getCentralDirectory().getFileHeaders()).hasSize(1);
+      assertThat(readZipModel.getCentralDirectory().getFileHeaders().get(0).getFileName()).isEqualTo(longName);
+    }
+  }
+
+  @Test
+  public void testReadAllWithFileNameExceedingMaxLengthThrowsException() throws IOException {
+    char[] chars = new char[MAX_FILE_NAME_LENGTH + 1];
+    Arrays.fill(chars, 'a');
+    String oversizedName = new String(chars);
+
+    ZipModel actualZipModel = generateZipModel(1);
+    actualZipModel.getCentralDirectory().getFileHeaders().get(0).setFileName(oversizedName);
+    File headersFile = writeZipHeaders(actualZipModel);
+    actualZipModel.setZipFile(headersFile);
+
+    try (RandomAccessFile randomAccessFile = initializeRandomAccessFile(actualZipModel.getZipFile())) {
+      headerReader.readAllHeaders(randomAccessFile, buildDefaultConfig());
+      fail("Should throw an exception");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("File name length exceeds maximum allowed length");
+      assertThat(e.getMessage()).contains("central directory entry #1");
+    }
+  }
+
+  @Test
+  public void testReadAllWithFileCommentAtMaxLengthSucceeds() throws IOException {
+    char[] chars = new char[MAX_FILE_NAME_LENGTH];
+    Arrays.fill(chars, 'b');
+    String longComment = new String(chars);
+
+    ZipModel actualZipModel = generateZipModel(1);
+    actualZipModel.getCentralDirectory().getFileHeaders().get(0).setFileComment(longComment);
+    File headersFile = writeZipHeaders(actualZipModel);
+    actualZipModel.setZipFile(headersFile);
+
+    try (RandomAccessFile randomAccessFile = initializeRandomAccessFile(actualZipModel.getZipFile())) {
+      ZipModel readZipModel = headerReader.readAllHeaders(randomAccessFile, buildDefaultConfig());
+      assertThat(readZipModel.getCentralDirectory().getFileHeaders()).hasSize(1);
+      assertThat(readZipModel.getCentralDirectory().getFileHeaders().get(0).getFileComment()).isEqualTo(longComment);
+    }
+  }
+
+  @Test
+  public void testReadAllWithFileCommentExceedingMaxLengthThrowsException() throws IOException {
+    char[] chars = new char[MAX_FILE_NAME_LENGTH + 1];
+    Arrays.fill(chars, 'b');
+    String oversizedComment = new String(chars);
+
+    ZipModel actualZipModel = generateZipModel(1);
+    actualZipModel.getCentralDirectory().getFileHeaders().get(0).setFileComment(oversizedComment);
+    File headersFile = writeZipHeaders(actualZipModel);
+    actualZipModel.setZipFile(headersFile);
+
+    try (RandomAccessFile randomAccessFile = initializeRandomAccessFile(actualZipModel.getZipFile())) {
+      headerReader.readAllHeaders(randomAccessFile, buildDefaultConfig());
+      fail("Should throw an exception");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("File comment length exceeds maximum allowed length");
+      assertThat(e.getMessage()).contains("central directory entry #1");
+    }
+  }
+
+  @Test
+  public void testReadAllWithOversizedFieldOnLaterEntryReportsCorrectIndex() throws IOException {
+    char[] chars = new char[MAX_FILE_NAME_LENGTH + 1];
+    Arrays.fill(chars, 'c');
+    String oversizedName = new String(chars);
+
+    ZipModel actualZipModel = generateZipModel(3);
+    actualZipModel.getCentralDirectory().getFileHeaders().get(2).setFileName(oversizedName);
+    File headersFile = writeZipHeaders(actualZipModel);
+    actualZipModel.setZipFile(headersFile);
+
+    try (RandomAccessFile randomAccessFile = initializeRandomAccessFile(actualZipModel.getZipFile())) {
+      headerReader.readAllHeaders(randomAccessFile, buildDefaultConfig());
+      fail("Should throw an exception");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("central directory entry #3");
+    }
+  }
+
+  @Test
+  public void testReadLocalFileHeaderWithFileNameAtMaxLengthSucceeds() throws IOException {
+    char[] chars = new char[MAX_FILE_NAME_LENGTH];
+    Arrays.fill(chars, 'd');
+    String longName = new String(chars);
+
+    File headerFile = generateAndWriteLocalFileHeaderWithName(longName);
+
+    try (InputStream inputStream = new FileInputStream(headerFile)) {
+      LocalFileHeader readLocalFileHeader = headerReader.readLocalFileHeader(inputStream, InternalZipConstants.CHARSET_UTF_8);
+      assertThat(readLocalFileHeader).isNotNull();
+      assertThat(readLocalFileHeader.getFileName()).isEqualTo(longName);
+    }
+  }
+
+  @Test
+  public void testReadLocalFileHeaderWithFileNameExceedingMaxLengthThrowsException() throws IOException {
+    char[] chars = new char[MAX_FILE_NAME_LENGTH + 1];
+    Arrays.fill(chars, 'd');
+    String oversizedName = new String(chars);
+
+    File headerFile = generateAndWriteLocalFileHeaderWithName(oversizedName);
+
+    try (InputStream inputStream = new FileInputStream(headerFile)) {
+      headerReader.readLocalFileHeader(inputStream, InternalZipConstants.CHARSET_UTF_8);
+      fail("Should throw an exception");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("File name length exceeds maximum allowed length");
+      assertThat(e.getMessage()).contains("local file header");
+    }
+  }
+
+  @Test
+  public void testReadAllWithAggregateSizeWithinBudgetSucceeds() throws IOException {
+    // 3 entries with ~100-byte names; set budget to 500 so the total (~300 bytes) fits
+    final HeaderReader headerReader = new HeaderReader(500);
+
+    ZipModel actualZipModel = generateZipModel(3);
+    File headersFile = writeZipHeaders(actualZipModel);
+    actualZipModel.setZipFile(headersFile);
+
+    try (RandomAccessFile randomAccessFile = initializeRandomAccessFile(actualZipModel.getZipFile())) {
+      ZipModel readZipModel = headerReader.readAllHeaders(randomAccessFile, buildDefaultConfig());
+      assertThat(readZipModel.getCentralDirectory().getFileHeaders()).hasSize(3);
+    }
+  }
+
+  @Test
+  public void testReadAllWithAggregateSizeExceedingBudgetThrowsException() throws IOException {
+    // 3 entries with ~100-byte names; set budget low enough that the aggregate exceeds it
+    final HeaderReader headerReader = new HeaderReader(30);
+
+    ZipModel actualZipModel = generateZipModel(3);
+    File headersFile = writeZipHeaders(actualZipModel);
+    actualZipModel.setZipFile(headersFile);
+
+    try (RandomAccessFile randomAccessFile = initializeRandomAccessFile(actualZipModel.getZipFile())) {
+      headerReader.readAllHeaders(randomAccessFile, buildDefaultConfig());
+      fail("Should throw an exception");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("Aggregate file name and comment size");
+      assertThat(e.getMessage()).contains("exceeds limit of");
     }
   }
 
@@ -564,6 +726,20 @@ public class HeaderReaderIT extends AbstractIT {
         final RawIO rawIO = new RawIO();
         rawIO.writeIntLittleEndian(outputStream, (int) headerSignature.getValue());
       }
+      headerWriter.writeLocalFileHeader(zipModel, localFileHeader, outputStream, InternalZipConstants.CHARSET_UTF_8);
+    }
+
+    return headerFile;
+  }
+
+  private File generateAndWriteLocalFileHeaderWithName(String fileName) throws IOException {
+    LocalFileHeader localFileHeader = generateLocalFileHeader(100, EncryptionMethod.NONE);
+    localFileHeader.setFileName(fileName);
+
+    ZipModel zipModel = generateZipModel(1);
+    File headerFile = temporaryFolder.newFile();
+
+    try (OutputStream outputStream = new FileOutputStream(headerFile)) {
       headerWriter.writeLocalFileHeader(zipModel, localFileHeader, outputStream, InternalZipConstants.CHARSET_UTF_8);
     }
 

@@ -49,6 +49,8 @@ import static net.lingala.zip4j.headers.HeaderUtil.decodeStringWithCharset;
 import static net.lingala.zip4j.util.BitUtils.isBitSet;
 import static net.lingala.zip4j.util.InternalZipConstants.ENDHDR;
 import static net.lingala.zip4j.util.InternalZipConstants.MAX_COMMENT_SIZE;
+import static net.lingala.zip4j.util.InternalZipConstants.MAX_FILE_NAME_LENGTH;
+import static net.lingala.zip4j.util.InternalZipConstants.MAX_TOTAL_CD_STRING_BYTES;
 import static net.lingala.zip4j.util.InternalZipConstants.MAX_EXTRA_DATA_RECORDS_PER_ENTRY;
 import static net.lingala.zip4j.util.InternalZipConstants.DEFAULT_MAX_TOTAL_EXTRA_FIELD_SIZE;
 import static net.lingala.zip4j.util.InternalZipConstants.MIN_CENTRAL_DIRECTORY_ENTRY_SIZE;
@@ -65,6 +67,18 @@ public class HeaderReader {
   private ZipModel zipModel;
   private final RawIO rawIO = new RawIO();
   private final byte[] intBuff = new byte[4];
+  private final long maxTotalCdStringBytes;
+
+  public HeaderReader() {
+    this(MAX_TOTAL_CD_STRING_BYTES);
+  }
+
+  // Package-private for testability; caps the total bytes of file name and comment
+  // strings retained across all central directory entries to bound heap usage from
+  // Cp437-to-UTF-16 string expansion (CWE-770).
+  HeaderReader(long maxTotalCdStringBytes) {
+    this.maxTotalCdStringBytes = maxTotalCdStringBytes;
+  }
 
   public ZipModel readAllHeaders(RandomAccessFile zip4jRaf, Zip4jConfig zip4jConfig) throws IOException {
 
@@ -161,6 +175,7 @@ public class HeaderReader {
 
     byte[] shortBuff = new byte[2];
     byte[] intBuff = new byte[4];
+    long totalStringBytes = 0;
 
     for (int i = 0; i < centralDirEntryCount; i++) {
       FileHeader fileHeader = new FileHeader();
@@ -208,7 +223,17 @@ public class HeaderReader {
       zip4jRaf.readFully(intBuff);
       fileHeader.setOffsetLocalHeader(rawIO.readLongLittleEndian(intBuff, 0));
 
+      totalStringBytes += fileNameLength + fileCommentLength;
+      if (totalStringBytes > maxTotalCdStringBytes) {
+        throw new ZipException("Aggregate file name and comment size in central directory ("
+            + totalStringBytes + " bytes) exceeds limit of " + maxTotalCdStringBytes + " bytes");
+      }
+
       if (fileNameLength > 0) {
+        if (fileNameLength > MAX_FILE_NAME_LENGTH) {
+          throw new ZipException("File name length exceeds maximum allowed length of " + MAX_FILE_NAME_LENGTH
+              + " bytes in central directory entry #" + (i + 1));
+        }
         byte[] fileNameBuff = new byte[fileNameLength];
         zip4jRaf.readFully(fileNameBuff);
         String fileName = decodeStringWithCharset(fileNameBuff, fileHeader.isFileNameUTF8Encoded(), charset);
@@ -250,6 +275,10 @@ public class HeaderReader {
       }
 
       if (fileCommentLength > 0) {
+        if (fileCommentLength > MAX_FILE_NAME_LENGTH) {
+          throw new ZipException("File comment length exceeds maximum allowed length of " + MAX_FILE_NAME_LENGTH
+              + " bytes in central directory entry #" + (i + 1));
+        }
         byte[] fileCommentBuff = new byte[fileCommentLength];
         zip4jRaf.readFully(fileCommentBuff);
         fileHeader.setFileComment(decodeStringWithCharset(fileCommentBuff, fileHeader.isFileNameUTF8Encoded(), charset));
@@ -611,6 +640,10 @@ public class HeaderReader {
     localFileHeader.setExtraFieldLength(rawIO.readShortLittleEndian(inputStream));
 
     if (fileNameLength > 0) {
+      if (fileNameLength > MAX_FILE_NAME_LENGTH) {
+        throw new ZipException("File name length exceeds maximum allowed length of " + MAX_FILE_NAME_LENGTH
+            + " bytes in local file header");
+      }
       byte[] fileNameBuf = new byte[fileNameLength];
       readFully(inputStream, fileNameBuf);
 

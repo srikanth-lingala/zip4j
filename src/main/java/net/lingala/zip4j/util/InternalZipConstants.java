@@ -28,6 +28,8 @@ public final class InternalZipConstants {
   public static final int ENDHDR = 22;	// END header size
   public static final int STD_DEC_HDR_SIZE = 12;
   public static final int MAX_COMMENT_SIZE = 65536;
+  public static final int MAX_FILE_NAME_LENGTH = 4096;
+  public static final long MAX_TOTAL_CD_STRING_BYTES = 128L * 1024 * 1024;
 
   //AES Constants
   public static final int AES_AUTH_LENGTH = 10;
