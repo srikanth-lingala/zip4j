@@ -60,9 +60,13 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
         }
       }
     } else if (isSymbolicLink) {
-      createSymLink(zipInputStream, fileHeader, outputFile, progressMonitor);
+      createSymLink(zipInputStream, fileHeader, outputFile, progressMonitor, outputPath);
     } else {
       checkOutputDirectoryStructure(outputFile);
+      if (Files.isSymbolicLink(outputFile.toPath())) {
+        throw new ZipException("Cannot extract regular file to a path that is an existing symlink: "
+            + fileHeader.getFileName());
+      }
       unzipFile(zipInputStream, outputFile, progressMonitor, readBuff);
     }
 
@@ -120,7 +124,7 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
   }
 
   private void createSymLink(ZipInputStream zipInputStream, FileHeader fileHeader, File outputFile,
-                             ProgressMonitor progressMonitor) throws IOException {
+                             ProgressMonitor progressMonitor, String outputPath) throws IOException {
 
     String symLinkPath = new String(readCompleteEntry(zipInputStream, fileHeader, progressMonitor));
 
@@ -128,8 +132,25 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
       throw new ZipException("Could not create parent directories");
     }
 
+    Path linkTarget = Paths.get(symLinkPath);
+
+    // Validate that the symlink target does not escape the extraction root.
+    // Absolute targets always escape. Relative targets are resolved against
+    // the link's parent directory and normalized to remove ".." segments;
+    // the result must start with the canonical output root.
+    if (linkTarget.isAbsolute()) {
+      throw new ZipException("Symlink target is an absolute path outside the target directory: "
+          + fileHeader.getFileName());
+    }
+
+    Path outputRoot = new File(outputPath).getCanonicalFile().toPath();
+    Path resolvedTarget = outputFile.toPath().getParent().resolve(linkTarget).normalize();
+    if (!resolvedTarget.startsWith(outputRoot)) {
+      throw new ZipException("Symlink target breaks out of the target directory: "
+          + fileHeader.getFileName());
+    }
+
     try {
-      Path linkTarget = Paths.get(symLinkPath);
       if (outputFile.exists()) {
         if (!outputFile.delete()) {
           throw new ZipException("Could not delete existing symlink " + outputFile);
