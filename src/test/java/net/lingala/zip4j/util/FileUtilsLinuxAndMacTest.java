@@ -76,7 +76,7 @@ public class FileUtilsLinuxAndMacTest {
 
     FileUtils.setFileAttributes(path, new byte[]{0, 0, thirdByte, fourthByte});
 
-    ArgumentCaptor<Set> permissionsCaptor = ArgumentCaptor.forClass(Set.class);
+    ArgumentCaptor<Set<PosixFilePermission>> permissionsCaptor = ArgumentCaptor.captor();
     verify(posixFileAttributeView).setPermissions(permissionsCaptor.capture());
     verifyAllPermissionSet(permissionsCaptor.getValue());
   }

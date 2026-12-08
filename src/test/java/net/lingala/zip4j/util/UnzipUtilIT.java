@@ -13,10 +13,10 @@ import org.junit.Test;
 import org.mockito.MockedStatic;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 
@@ -29,16 +29,18 @@ import static org.mockito.Mockito.when;
 public class UnzipUtilIT extends AbstractIT {
 
   @Test
-  public void testCreateZipInputStream() throws ZipException, IOException {
-    ZipFile zipFile = createZipFile();
+  public void testCreateZipInputStream() throws IOException {
     ZipModel zipModel = createZipModel();
-    FileHeader fileHeader = zipFile.getFileHeaders().get(1);
+    FileHeader fileHeader;
+    try (ZipFile zipFile = createZipFile()) {
+      fileHeader = zipFile.getFileHeaders().get(1);
+    }
     File extractedFile = temporaryFolder.newFile();
 
     try (InputStream inputStream = UnzipUtil.createZipInputStream(zipModel, fileHeader, "password".toCharArray());
-         OutputStream outputStream = new FileOutputStream(extractedFile)) {
+         OutputStream outputStream = Files.newOutputStream(extractedFile.toPath())) {
       byte[] b = new byte[InternalZipConstants.BUFF_SIZE];
-      int readLen = 0;
+      int readLen;
 
       while ((readLen = inputStream.read(b)) != -1) {
         outputStream.write(b, 0, readLen);

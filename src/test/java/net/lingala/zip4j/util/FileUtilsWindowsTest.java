@@ -17,7 +17,6 @@ import java.nio.file.spi.FileSystemProvider;
 
 import static net.lingala.zip4j.util.BitUtils.isBitSet;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -56,7 +55,7 @@ public class FileUtilsWindowsTest {
   @Test
   public void testSetFileAttributesOnWindowsMachineWhenAttributesSet() throws IOException {
     Path mockedPath = mock(Path.class);
-    DosFileAttributeView dosFileAttributeView = mockDosFileAttributeView(mockedPath, true, null);
+    DosFileAttributeView dosFileAttributeView = mockDosFileAttributeView(mockedPath, null);
 
     byte attribute = 0;
     attribute = BitUtils.setBit(attribute, 0);
@@ -75,7 +74,7 @@ public class FileUtilsWindowsTest {
   @Test
   public void testSetFileAttributesOnWindowsWhenNoAttributesSetDoesNothing() throws IOException {
     Path mockedPath = mock(Path.class);
-    DosFileAttributeView dosFileAttributeView = mockDosFileAttributeView(mockedPath, true, null);
+    DosFileAttributeView dosFileAttributeView = mockDosFileAttributeView(mockedPath, null);
 
     FileUtils.setFileAttributes(mockedPath, new byte[]{0, 0, 0, 0});
 
@@ -95,7 +94,7 @@ public class FileUtilsWindowsTest {
     when(file.toPath()).thenReturn(path);
     when(file.exists()).thenReturn(false);
     DosFileAttributes dosFileAttributes = mock(DosFileAttributes.class);
-    mockDosFileAttributeView(path, true, dosFileAttributes);
+    mockDosFileAttributeView(path, dosFileAttributes);
 
     byte[] attributes = FileUtils.getFileAttributes(file);
 
@@ -123,7 +122,7 @@ public class FileUtilsWindowsTest {
     when(file.toPath()).thenReturn(path);
     when(file.exists()).thenReturn(true);
     DosFileAttributes dosFileAttributes = mock(DosFileAttributes.class);
-    DosFileAttributeView dosFileAttributeView = mockDosFileAttributeView(path, true, dosFileAttributes);
+    DosFileAttributeView dosFileAttributeView = mockDosFileAttributeView(path, dosFileAttributes);
     when(dosFileAttributeView.readAttributes()).thenReturn(dosFileAttributes);
     when(dosFileAttributes.isReadOnly()).thenReturn(true);
     when(dosFileAttributes.isHidden()).thenReturn(true);
@@ -143,7 +142,7 @@ public class FileUtilsWindowsTest {
     assertThat(isBitSet(attributes[0], 5)).isTrue();
   }
 
-  private DosFileAttributeView mockDosFileAttributeView(Path path, boolean fileExists, DosFileAttributes dosFileAttributes) throws IOException {
+  private DosFileAttributeView mockDosFileAttributeView(Path path, DosFileAttributes dosFileAttributes) throws IOException {
     FileSystemProvider fileSystemProvider = mock(FileSystemProvider.class);
     FileSystem fileSystem = mock(FileSystem.class);
     DosFileAttributeView dosFileAttributeView = mock(DosFileAttributeView.class);
@@ -153,10 +152,6 @@ public class FileUtilsWindowsTest {
     when(fileSystemProvider.getFileAttributeView(path, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS))
         .thenReturn(dosFileAttributeView);
     when(path.getFileSystem().provider()).thenReturn(fileSystemProvider);
-
-    if (!fileExists) {
-      doThrow(new IOException()).when(fileSystemProvider).checkAccess(path);
-    }
 
     return dosFileAttributeView;
   }
