@@ -4,6 +4,7 @@ import net.lingala.zip4j.exception.ZipException;
 import net.lingala.zip4j.model.ExtraDataRecord;
 import net.lingala.zip4j.model.FileHeader;
 import net.lingala.zip4j.model.ZipParameters;
+import net.lingala.zip4j.progress.ProgressMonitor;
 import net.lingala.zip4j.model.enums.AesKeyStrength;
 import net.lingala.zip4j.model.enums.CompressionMethod;
 import net.lingala.zip4j.model.enums.EncryptionMethod;
@@ -23,7 +24,6 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.ThreadFactory;
 
 import static java.util.Collections.singletonList;
@@ -482,31 +482,25 @@ public class MiscZipFileIT extends AbstractIT {
   }
 
   @Test
-  public void testCustomThreadFactory() throws IOException {
-    TestUtils.copyFileToFolder(getTestFileFromResources("file_PDF_1MB.pdf"), temporaryFolder.getRoot(), 1000);
-
-    final String threadName = "CustomThreadFactoryTest";
+  public void testCustomThreadFactory() throws IOException, InterruptedException {
+    final List<Thread> createdThreads = new ArrayList<>();
     ZipFile zipFile = new ZipFile(generatedZipFile);
     zipFile.setThreadFactory(new ThreadFactory() {
       @Override
       public Thread newThread(Runnable r) {
-        Thread t = new Thread(threadName);
-        t.setDaemon(false);
+        Thread t = new Thread(r, "CustomThreadFactoryTest");
+        createdThreads.add(t);
         return t;
       }
     });
     zipFile.setRunInThread(true);
 
-    ZipParameters zipParameters = new ZipParameters();
-    zipParameters.setEncryptFiles(true);
-    zipParameters.setEncryptionMethod(EncryptionMethod.AES);
+    zipFile.addFile(getTestFileFromResources("sample_text1.txt"));
 
-    zipFile.addFolder(temporaryFolder.getRoot(), zipParameters);
-
-    List<Thread> zip4jThread = filterForThreadsByName(threadName);
-    assertThat(zip4jThread).hasSize(1);
-    assertThat(zip4jThread.get(0).getName()).isEqualTo(threadName);
-    assertThat(zip4jThread.get(0).isDaemon()).isFalse();
+    assertThat(createdThreads).hasSize(1);
+    createdThreads.get(0).join(10_000);
+    assertThat(createdThreads.get(0).isAlive()).isFalse();
+    assertThat(zipFile.getProgressMonitor().getResult()).isEqualTo(ProgressMonitor.Result.SUCCESS);
   }
 
   @Test
@@ -767,17 +761,6 @@ public class MiscZipFileIT extends AbstractIT {
 
       assertThat(file).hasName(expectedFileName);
     }
-  }
-
-  private List<Thread> filterForThreadsByName(String threadName) {
-    Set<Thread> threadSet = Thread.getAllStackTraces().keySet();
-    List<Thread> filteredThreads = new ArrayList<>();
-    for (Thread thread : threadSet) {
-      if (thread.getName().equals(threadName)) {
-        filteredThreads.add(thread);
-      }
-    }
-    return filteredThreads;
   }
 
   @Test

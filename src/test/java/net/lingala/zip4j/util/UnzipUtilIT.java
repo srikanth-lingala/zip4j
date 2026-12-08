@@ -10,10 +10,7 @@ import net.lingala.zip4j.model.FileHeader;
 import net.lingala.zip4j.model.ZipModel;
 import net.lingala.zip4j.testutils.TestUtils;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.core.classloader.annotations.PrepareForTest;
-import org.powermock.modules.junit4.PowerMockRunner;
+import org.mockito.MockedStatic;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -25,12 +22,10 @@ import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
-import static org.powermock.api.mockito.PowerMockito.verifyStatic;
 
-@RunWith(PowerMockRunner.class)
-@PrepareForTest(FileUtils.class)
 public class UnzipUtilIT extends AbstractIT {
 
   @Test
@@ -65,15 +60,12 @@ public class UnzipUtilIT extends AbstractIT {
     Path path = mock(Path.class);
     when(file.toPath()).thenReturn(path);
 
-    PowerMockito.mockStatic(FileUtils.class);
+    try (MockedStatic<FileUtils> fileUtils = mockStatic(FileUtils.class)) {
+      UnzipUtil.applyFileAttributes(fileHeader, file);
 
-    UnzipUtil.applyFileAttributes(fileHeader, file);
-
-    verifyStatic(FileUtils.class);
-    FileUtils.setFileLastModifiedTime(path, currentTime);
-
-    verifyStatic(FileUtils.class);
-    FileUtils.setFileAttributes(path, externalFileAttributes);
+      fileUtils.verify(() -> FileUtils.setFileLastModifiedTime(path, currentTime));
+      fileUtils.verify(() -> FileUtils.setFileAttributes(path, externalFileAttributes));
+    }
   }
 
   @Test
@@ -88,18 +80,13 @@ public class UnzipUtilIT extends AbstractIT {
     Path path = mock(Path.class);
     when(file.toPath()).thenThrow(new NoSuchMethodError("No method"));
 
-    PowerMockito.mockStatic(FileUtils.class);
+    try (MockedStatic<FileUtils> fileUtils = mockStatic(FileUtils.class)) {
+      UnzipUtil.applyFileAttributes(fileHeader, file);
 
-    UnzipUtil.applyFileAttributes(fileHeader, file);
-
-    verifyStatic(FileUtils.class, never());
-    FileUtils.setFileLastModifiedTime(path, currentTime);
-
-    verifyStatic(FileUtils.class, never());
-    FileUtils.setFileAttributes(path, externalFileAttributes);
-
-    verifyStatic(FileUtils.class);
-    FileUtils.setFileLastModifiedTimeWithoutNio(file, currentTime);
+      fileUtils.verify(() -> FileUtils.setFileLastModifiedTime(path, currentTime), never());
+      fileUtils.verify(() -> FileUtils.setFileAttributes(path, externalFileAttributes), never());
+      fileUtils.verify(() -> FileUtils.setFileLastModifiedTimeWithoutNio(file, currentTime));
+    }
   }
 
   @Test

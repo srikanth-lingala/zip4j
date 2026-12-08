@@ -2,6 +2,7 @@ package net.lingala.zip4j.util;
 
 import org.junit.After;
 import org.junit.Before;
+import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.io.File;
@@ -19,15 +20,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyZeroInteractions;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-public class FileUtilsTestWindows {
+public class FileUtilsWindowsTest {
 
   private static final String ACTUAL_OS = System.getProperty("os.name");
 
+  @BeforeClass
+  public static void initializeMockito() {
+    // Mockito attaches its agent on first use, which fails if os.name has been changed by then
+    mock(Path.class);
+  }
+
   @Before
-  public void beforeClass() {
+  public void setup() {
     System.setProperty("os.name", "windows");
   }
 
@@ -72,7 +79,7 @@ public class FileUtilsTestWindows {
 
     FileUtils.setFileAttributes(mockedPath, new byte[]{0, 0, 0, 0});
 
-    verifyZeroInteractions(dosFileAttributeView);
+    verifyNoInteractions(dosFileAttributeView);
   }
 
   @Test
