@@ -49,6 +49,9 @@ import static net.lingala.zip4j.headers.HeaderUtil.decodeStringWithCharset;
 import static net.lingala.zip4j.util.BitUtils.isBitSet;
 import static net.lingala.zip4j.util.InternalZipConstants.ENDHDR;
 import static net.lingala.zip4j.util.InternalZipConstants.MAX_COMMENT_SIZE;
+import static net.lingala.zip4j.util.InternalZipConstants.MAX_EXTRA_DATA_RECORDS_PER_ENTRY;
+import static net.lingala.zip4j.util.InternalZipConstants.DEFAULT_MAX_TOTAL_EXTRA_FIELD_SIZE;
+import static net.lingala.zip4j.util.InternalZipConstants.MIN_CENTRAL_DIRECTORY_ENTRY_SIZE;
 import static net.lingala.zip4j.util.InternalZipConstants.ZIP4J_DEFAULT_CHARSET;
 import static net.lingala.zip4j.util.InternalZipConstants.ZIP_64_NUMBER_OF_ENTRIES_LIMIT;
 import static net.lingala.zip4j.util.InternalZipConstants.ZIP_64_SIZE_LIMIT;
@@ -142,6 +145,18 @@ public class HeaderReader {
     long offSetStartCentralDir = HeaderUtil.getOffsetStartOfCentralDirectory(zipModel);
     long centralDirEntryCount = getNumberOfEntriesInCentralDirectory(zipModel);
 
+    // Validate entry count against the available central directory size to prevent
+    // excessive allocation from a crafted EOCD entry count.
+    long fileSize = zip4jRaf.length();
+    long availableCentralDirSize = fileSize - offSetStartCentralDir;
+    if (availableCentralDirSize > 0 && centralDirEntryCount > availableCentralDirSize / MIN_CENTRAL_DIRECTORY_ENTRY_SIZE) {
+      throw new ZipException("Invalid number of central directory entries: claimed " + centralDirEntryCount
+          + " but central directory size can hold at most " + (availableCentralDirSize / MIN_CENTRAL_DIRECTORY_ENTRY_SIZE));
+    }
+
+    long maxTotalExtraFieldSize = resolveMaxTotalExtraFieldSize();
+    long totalExtraFieldBytes = 0;
+
     zip4jRaf.seek(offSetStartCentralDir);
 
     byte[] shortBuff = new byte[2];
@@ -200,6 +215,14 @@ public class HeaderReader {
         fileHeader.setFileName(fileName);
       } else {
         throw new ZipException("Invalid entry name in file header");
+      }
+
+      totalExtraFieldBytes += fileHeader.getExtraFieldLength();
+      if (totalExtraFieldBytes > maxTotalExtraFieldSize) {
+        throw new ZipException("Total extra field data (" + totalExtraFieldBytes
+            + " bytes) exceeds the allowed budget of " + maxTotalExtraFieldSize
+            + " bytes. This limit prevents excessive memory allocation from crafted"
+            + " archives. Override with -Dzip4j.maxTotalExtraFieldSize=<bytes>");
       }
 
       fileHeader.setDirectory(isDirectory(fileHeader.getExternalFileAttributes(), fileHeader.getFileName()));
@@ -329,6 +352,9 @@ public class HeaderReader {
     int counter = 0;
     List<ExtraDataRecord> extraDataRecords = new ArrayList<>();
     while (counter < extraFieldLength) {
+      if (extraDataRecords.size() >= MAX_EXTRA_DATA_RECORDS_PER_ENTRY) {
+        break;
+      }
       ExtraDataRecord extraDataRecord = new ExtraDataRecord();
       int header = rawIO.readShortLittleEndian(extraFieldBuf, counter);
       extraDataRecord.setHeader(header);
@@ -770,6 +796,20 @@ public class HeaderReader {
     }
 
     return fileName != null && (fileName.endsWith("/") || fileName.endsWith("\\"));
+  }
+
+  private static long resolveMaxTotalExtraFieldSize() {
+    String value = System.getProperty("zip4j.maxTotalExtraFieldSize");
+    if (value != null) {
+      try {
+        long parsed = Long.parseLong(value);
+        if (parsed > 0) {
+          return parsed;
+        }
+      } catch (NumberFormatException ignored) {
+      }
+    }
+    return DEFAULT_MAX_TOTAL_EXTRA_FIELD_SIZE;
   }
 
   private CompressionLevel determineCompressionLevel(byte generalPurposeFlag) {
