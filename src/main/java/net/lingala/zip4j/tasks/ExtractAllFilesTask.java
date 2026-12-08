@@ -11,6 +11,8 @@ import net.lingala.zip4j.tasks.ExtractAllFilesTask.ExtractAllFilesTaskParameters
 import net.lingala.zip4j.util.UnzipUtil;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 import static net.lingala.zip4j.headers.HeaderUtil.getTotalUncompressedSizeOfAllFileHeaders;
 
@@ -28,9 +30,10 @@ public class ExtractAllFilesTask extends AbstractExtractFileTask<ExtractAllFiles
   @Override
   protected void executeTask(ExtractAllFilesTaskParameters taskParameters, ProgressMonitor progressMonitor)
       throws IOException {
+    assertWithinExtractionLimits(getFileHeadersToExtract());
     try (ZipInputStream zipInputStream = prepareZipInputStream(taskParameters.zip4jConfig)) {
       for (FileHeader fileHeader : getZipModel().getCentralDirectory().getFileHeaders()) {
-        if (fileHeader.getFileName().startsWith("__MACOSX")) {
+        if (isMacMetadata(fileHeader)) {
           progressMonitor.updateWorkCompleted(fileHeader.getUncompressedSize());
           continue;
         }
@@ -51,6 +54,20 @@ public class ExtractAllFilesTask extends AbstractExtractFileTask<ExtractAllFiles
   @Override
   protected long calculateTotalWork(ExtractAllFilesTaskParameters taskParameters) {
     return getTotalUncompressedSizeOfAllFileHeaders(getZipModel().getCentralDirectory().getFileHeaders());
+  }
+
+  private List<FileHeader> getFileHeadersToExtract() {
+    List<FileHeader> fileHeadersToExtract = new ArrayList<>();
+    for (FileHeader fileHeader : getZipModel().getCentralDirectory().getFileHeaders()) {
+      if (!isMacMetadata(fileHeader)) {
+        fileHeadersToExtract.add(fileHeader);
+      }
+    }
+    return fileHeadersToExtract;
+  }
+
+  private boolean isMacMetadata(FileHeader fileHeader) {
+    return fileHeader.getFileName().startsWith("__MACOSX");
   }
 
   private ZipInputStream prepareZipInputStream(Zip4jConfig zip4jConfig) throws IOException {

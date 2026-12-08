@@ -18,6 +18,7 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.regex.Matcher;
 
 import static net.lingala.zip4j.util.InternalZipConstants.FILE_SEPARATOR;
@@ -35,6 +36,29 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
     super(asyncTaskParameters);
     this.zipModel = zipModel;
     this.unzipParameters = unzipParameters;
+  }
+
+  // Checked before anything is written. Declared sizes can be relied on, as ZipInputStream enforces them.
+  protected void assertWithinExtractionLimits(List<FileHeader> fileHeaders) throws ZipException {
+    if (fileHeaders.size() > unzipParameters.getMaxEntryCount()) {
+      throw new ZipException("Number of entries to extract (" + fileHeaders.size() + ") exceeds the limit of "
+          + unzipParameters.getMaxEntryCount());
+    }
+
+    long totalSize = 0;
+    for (FileHeader fileHeader : fileHeaders) {
+      long size = fileHeader.getUncompressedSize();
+      if (size < 0 || size > unzipParameters.getMaxTotalUncompressedSize() - totalSize) {
+        throw new ZipException("Total uncompressed size of the entries to extract exceeds the limit of "
+            + unzipParameters.getMaxTotalUncompressedSize() + " bytes");
+      }
+      totalSize += size;
+
+      if ((double) size / fileHeader.getCompressedSize() > unzipParameters.getMaxCompressionRatio()) {
+        throw new ZipException("Compression ratio of entry " + fileHeader.getFileName() + " exceeds the limit of "
+            + unzipParameters.getMaxCompressionRatio());
+      }
+    }
   }
 
   protected void extractFile(ZipInputStream zipInputStream, FileHeader fileHeader, String outputPath,

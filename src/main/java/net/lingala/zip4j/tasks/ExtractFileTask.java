@@ -39,6 +39,7 @@ public class ExtractFileTask extends AbstractExtractFileTask<ExtractFileTaskPara
       throws IOException {
 
     List<FileHeader> fileHeadersUnderDirectory = getFileHeadersToExtract(taskParameters.fileToExtract);
+    assertWithinExtractionLimits(fileHeadersUnderDirectory);
     try(ZipInputStream zipInputStream = createZipInputStream(taskParameters.zip4jConfig)) {
       byte[] readBuff = new byte[taskParameters.zip4jConfig.getBufferSize()];
       for (FileHeader fileHeader : fileHeadersUnderDirectory) {
