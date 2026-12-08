@@ -161,9 +161,10 @@ public class HeaderReader {
 
     // Validate entry count against the available central directory size to prevent
     // excessive allocation from a crafted EOCD entry count.
-    long fileSize = zip4jRaf.length();
-    long availableCentralDirSize = fileSize - offSetStartCentralDir;
-    if (availableCentralDirSize > 0 && centralDirEntryCount > availableCentralDirSize / MIN_CENTRAL_DIRECTORY_ENTRY_SIZE) {
+    // NumberedSplitRandomAccessFile.length() only covers the current part, so it cannot be used as a bound.
+    long availableCentralDirSize = zip4jRaf.length() - offSetStartCentralDir;
+    if (!(zip4jRaf instanceof NumberedSplitRandomAccessFile) && availableCentralDirSize > 0
+        && centralDirEntryCount > availableCentralDirSize / MIN_CENTRAL_DIRECTORY_ENTRY_SIZE) {
       throw new ZipException("Invalid number of central directory entries: claimed " + centralDirEntryCount
           + " but central directory size can hold at most " + (availableCentralDirSize / MIN_CENTRAL_DIRECTORY_ENTRY_SIZE));
     }

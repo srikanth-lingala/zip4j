@@ -4,6 +4,7 @@ import net.lingala.zip4j.AbstractIT;
 import net.lingala.zip4j.exception.ZipException;
 import net.lingala.zip4j.io.inputstream.ZipInputStream;
 import net.lingala.zip4j.io.outputstream.SplitOutputStream;
+import net.lingala.zip4j.io.outputstream.ZipOutputStream;
 import net.lingala.zip4j.model.ExtraDataRecord;
 import net.lingala.zip4j.model.FileHeader;
 import net.lingala.zip4j.model.LocalFileHeader;
@@ -18,9 +19,12 @@ import org.junit.Test;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static net.lingala.zip4j.util.InternalZipConstants.MAX_EXTRA_DATA_RECORDS_PER_ENTRY;
@@ -403,6 +407,29 @@ public class HeaderReaderLimitsIT extends AbstractIT {
     assertThat(lastEntryWithRecords)
         .as("Streaming path should not accumulate extra-data-record counter across entries")
         .isEqualTo(entryCount - 1);
+  }
+
+  @Test
+  public void entryCountCheckDoesNotRejectNumberedSplitArchives() throws IOException {
+    int entryCount = 500;
+    File zip = temporaryFolder.newFile("whole.zip");
+    try (ZipOutputStream outputStream = new ZipOutputStream(new FileOutputStream(zip))) {
+      for (int i = 0; i < entryCount; i++) {
+        ZipParameters zipParameters = new ZipParameters();
+        zipParameters.setFileNameInZip(FILE_NAME_PREFIX + i);
+        outputStream.putNextEntry(zipParameters);
+        outputStream.closeEntry();
+      }
+    }
+
+    byte[] bytes = Files.readAllBytes(zip.toPath());
+    int partLength = (bytes.length + 1) / 2;
+    File firstPart = temporaryFolder.newFile("split.zip.001");
+    File secondPart = temporaryFolder.newFile("split.zip.002");
+    Files.write(firstPart.toPath(), Arrays.copyOfRange(bytes, 0, partLength));
+    Files.write(secondPart.toPath(), Arrays.copyOfRange(bytes, partLength, bytes.length));
+
+    assertThat(new net.lingala.zip4j.ZipFile(firstPart).getFileHeaders()).hasSize(entryCount);
   }
 
   // -----------------------------------------------------------------------
