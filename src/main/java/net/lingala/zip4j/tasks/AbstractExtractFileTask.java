@@ -18,11 +18,15 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.regex.Matcher;
 
 import static net.lingala.zip4j.util.InternalZipConstants.FILE_SEPARATOR;
+import static net.lingala.zip4j.util.InternalZipConstants.MAX_ENTRY_PATH_DEPTH;
 
 public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
+
+  private static final int MAX_SYMLINK_TARGET_LENGTH = 65536;
 
   private final ZipModel zipModel;
   private final UnzipParameters unzipParameters;
@@ -32,6 +36,29 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
     super(asyncTaskParameters);
     this.zipModel = zipModel;
     this.unzipParameters = unzipParameters;
+  }
+
+  // Checked before anything is written. Declared sizes can be relied on, as ZipInputStream enforces them.
+  protected void assertWithinExtractionLimits(List<FileHeader> fileHeaders) throws ZipException {
+    if (fileHeaders.size() > unzipParameters.getMaxEntryCount()) {
+      throw new ZipException("Number of entries to extract (" + fileHeaders.size() + ") exceeds the limit of "
+          + unzipParameters.getMaxEntryCount());
+    }
+
+    long totalSize = 0;
+    for (FileHeader fileHeader : fileHeaders) {
+      long size = fileHeader.getUncompressedSize();
+      if (size < 0 || size > unzipParameters.getMaxTotalUncompressedSize() - totalSize) {
+        throw new ZipException("Total uncompressed size of the entries to extract exceeds the limit of "
+            + unzipParameters.getMaxTotalUncompressedSize() + " bytes");
+      }
+      totalSize += size;
+
+      if ((double) size / fileHeader.getCompressedSize() > unzipParameters.getMaxCompressionRatio()) {
+        throw new ZipException("Compression ratio of entry " + fileHeader.getFileName() + " exceeds the limit of "
+            + unzipParameters.getMaxCompressionRatio());
+      }
+    }
   }
 
   protected void extractFile(ZipInputStream zipInputStream, FileHeader fileHeader, String outputPath,
@@ -45,6 +72,8 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
     if (!outputPath.endsWith(FILE_SEPARATOR)) {
       outputPath += FILE_SEPARATOR;
     }
+
+    assertEntryPathDepth(fileHeader);
 
     File outputFile = determineOutputFile(fileHeader, outputPath, newFileName);
     progressMonitor.setFileName(outputFile.getAbsolutePath());
@@ -60,9 +89,13 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
         }
       }
     } else if (isSymbolicLink) {
-      createSymLink(zipInputStream, fileHeader, outputFile, progressMonitor);
+      createSymLink(zipInputStream, fileHeader, outputFile, progressMonitor, outputPath);
     } else {
       checkOutputDirectoryStructure(outputFile);
+      if (Files.isSymbolicLink(outputFile.toPath())) {
+        throw new ZipException("Cannot extract regular file to a path that is an existing symlink: "
+            + fileHeader.getFileName());
+      }
       unzipFile(zipInputStream, outputFile, progressMonitor, readBuff);
     }
 
@@ -91,6 +124,25 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
     if (!outputFileCanonicalPath.startsWith(outputCanonicalPath)) {
       throw new ZipException("illegal file name that breaks out of the target directory: "
           + fileHeader.getFileName());
+    }
+  }
+
+  private void assertEntryPathDepth(FileHeader fileHeader) throws ZipException {
+    String fileName = fileHeader.getFileName();
+    if (fileName == null) {
+      return;
+    }
+
+    int depth = 0;
+    for (int i = 0; i < fileName.length(); i++) {
+      char c = fileName.charAt(i);
+      if (c == '/' || c == '\\') {
+        depth++;
+        if (depth > MAX_ENTRY_PATH_DEPTH) {
+          throw new ZipException("Entry path depth " + depth + " exceeds maximum allowed depth of "
+              + MAX_ENTRY_PATH_DEPTH + ": " + fileName.substring(0, Math.min(fileName.length(), 200)));
+        }
+      }
     }
   }
 
@@ -123,7 +175,7 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
   }
 
   private void createSymLink(ZipInputStream zipInputStream, FileHeader fileHeader, File outputFile,
-                             ProgressMonitor progressMonitor) throws IOException {
+                             ProgressMonitor progressMonitor, String outputPath) throws IOException {
 
     String symLinkPath = new String(readCompleteEntry(zipInputStream, fileHeader, progressMonitor));
 
@@ -131,8 +183,13 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
       throw new ZipException("Could not create parent directories");
     }
 
+    Path linkTarget = Paths.get(symLinkPath);
+
+    if (!unzipParameters.isAllowSymbolicLinksOutsideOutputDirectory()) {
+      assertSymLinkTargetIsInsideOutputDirectory(linkTarget, outputFile, outputPath, fileHeader);
+    }
+
     try {
-      Path linkTarget = Paths.get(symLinkPath);
       if (outputFile.exists()) {
         if (!outputFile.delete()) {
           throw new ZipException("Could not delete existing symlink " + outputFile);
@@ -146,9 +203,39 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
     }
   }
 
+  private void assertSymLinkTargetIsInsideOutputDirectory(Path linkTarget, File outputFile, String outputPath,
+                                                          FileHeader fileHeader) throws IOException {
+    if (linkTarget.getRoot() != null) {
+      throw new ZipException("Symlink target is an absolute path outside the target directory: "
+          + fileHeader.getFileName());
+    }
+
+    // A ".." after a name can climb out through another symlink, so only leading ".." segments are allowed
+    boolean hasName = false;
+    boolean hasParentReferenceAfterName = false;
+    for (Path segment : linkTarget) {
+      if ("..".equals(segment.toString())) {
+        hasParentReferenceAfterName |= hasName;
+      } else if (!".".equals(segment.toString())) {
+        hasName = true;
+      }
+    }
+
+    Path outputRoot = new File(outputPath).getCanonicalFile().toPath();
+    Path resolvedTarget = outputFile.getParentFile().getCanonicalFile().toPath().resolve(linkTarget).normalize();
+    if (hasParentReferenceAfterName || !resolvedTarget.startsWith(outputRoot)) {
+      throw new ZipException("Symlink target breaks out of the target directory: "
+          + fileHeader.getFileName());
+    }
+  }
+
   private byte[] readCompleteEntry(ZipInputStream zipInputStream, FileHeader fileHeader,
                                    ProgressMonitor progressMonitor) throws IOException {
-    byte[] b = new byte[(int) fileHeader.getUncompressedSize()];
+    long uncompressedSize = fileHeader.getUncompressedSize();
+    if (uncompressedSize <= 0 || uncompressedSize > MAX_SYMLINK_TARGET_LENGTH) {
+      throw new ZipException("Invalid symlink target size: " + uncompressedSize);
+    }
+    byte[] b = new byte[(int) uncompressedSize];
     int readLength = zipInputStream.read(b);
 
     if (readLength != b.length) {

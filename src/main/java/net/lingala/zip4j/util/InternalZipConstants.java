@@ -28,6 +28,8 @@ public final class InternalZipConstants {
   public static final int ENDHDR = 22;	// END header size
   public static final int STD_DEC_HDR_SIZE = 12;
   public static final int MAX_COMMENT_SIZE = 65536;
+  public static final int MAX_FILE_NAME_LENGTH = 4096;
+  public static final long MAX_TOTAL_CD_STRING_BYTES = 128L * 1024 * 1024;
 
   //AES Constants
   public static final int AES_AUTH_LENGTH = 10;
@@ -67,7 +69,26 @@ public final class InternalZipConstants {
 
   public static final Charset ZIP4J_DEFAULT_CHARSET = CHARSET_UTF_8;
 
+  // Limits for extra data records to prevent heap amplification attacks (CWE-770).
+  // Each on-disk extra data record (min 4-5 bytes) inflates to ~60 bytes of retained heap.
+  public static final int MAX_EXTRA_DATA_RECORDS_PER_ENTRY = 256;
+
+  // Cumulative byte budget for extra field data across all central directory entries.
+  // Fail-fast: exceeding this throws ZipException rather than silently dropping records.
+  // Override at runtime with -Dzip4j.maxTotalExtraFieldSize=<bytes>.
+  public static final long DEFAULT_MAX_TOTAL_EXTRA_FIELD_SIZE = 8L * 1024 * 1024;
+
+  // Minimum size of a central directory entry: 46 bytes fixed header + 1 byte filename
+  public static final int MIN_CENTRAL_DIRECTORY_ENTRY_SIZE = 47;
+  public static final int MIN_LOCAL_FILE_HEADER_SIZE = 30;
+
   public static final String SEVEN_ZIP_SPLIT_FILE_EXTENSION_PATTERN = ".zip.001";
 
   public static final boolean USE_UTF8_FOR_PASSWORD_ENCODING_DECODING = true;
+
+  /**
+   * Maximum number of path components (directory depth) allowed in a zip entry name.
+   * Limits the cost of File.getCanonicalPath() and File.mkdirs() on deeply nested paths.
+   */
+  public static final int MAX_ENTRY_PATH_DEPTH = 256;
 }

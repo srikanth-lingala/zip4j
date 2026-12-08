@@ -806,6 +806,7 @@ public class ExtractZipFileIT extends AbstractIT {
   private UnzipParameters buildUnzipParameters(boolean extractSymlinks) {
     UnzipParameters unzipParameters = new UnzipParameters();
     unzipParameters.setExtractSymbolicLinks(extractSymlinks);
+    unzipParameters.setAllowSymbolicLinksOutsideOutputDirectory(true);
     return unzipParameters;
   }
 

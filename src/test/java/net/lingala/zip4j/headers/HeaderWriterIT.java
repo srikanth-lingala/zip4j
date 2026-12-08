@@ -253,9 +253,10 @@ public class HeaderWriterIT extends AbstractIT {
       verifyZipModel(readZipModel, 10, COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, true);
 
       List<FileHeader> fileHeaders = readZipModel.getCentralDirectory().getFileHeaders();
-      for (FileHeader fileHeader : fileHeaders) {
-        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, 0,
-            0);
+      for (int i = 0; i < fileHeaders.size(); i++) {
+        FileHeader fileHeader = fileHeaders.get(i);
+        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64,
+            offsetOfEntry(i, COMPRESSED_SIZE_ZIP64), 0);
         assertThat(fileHeader.getAesExtraDataRecord()).isNull();
       }
     }
@@ -298,9 +299,10 @@ public class HeaderWriterIT extends AbstractIT {
       verifyZipModel(readZipModel, 10, COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, true);
 
       List<FileHeader> fileHeaders = readZipModel.getCentralDirectory().getFileHeaders();
-      for (FileHeader fileHeader : fileHeaders) {
-        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, 0,
-            0);
+      for (int i = 0; i < fileHeaders.size(); i++) {
+        FileHeader fileHeader = fileHeaders.get(i);
+        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64,
+            offsetOfEntry(i, COMPRESSED_SIZE_ZIP64), 0);
         assertThat(fileHeader.getAesExtraDataRecord()).isNull();
       }
     }
@@ -320,9 +322,10 @@ public class HeaderWriterIT extends AbstractIT {
       verifyZipModel(readZipModel, 10, COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, true);
 
       List<FileHeader> fileHeaders = readZipModel.getCentralDirectory().getFileHeaders();
-      for (FileHeader fileHeader : fileHeaders) {
-        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, 0,
-            0);
+      for (int i = 0; i < fileHeaders.size(); i++) {
+        FileHeader fileHeader = fileHeaders.get(i);
+        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64,
+            offsetOfEntry(i, COMPRESSED_SIZE_ZIP64), 0);
         assertThat(fileHeader.getAesExtraDataRecord()).isNull();
       }
     }
@@ -380,9 +383,10 @@ public class HeaderWriterIT extends AbstractIT {
       verifyZipModel(readZipModel, 10, COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, true);
 
       List<FileHeader> fileHeaders = readZipModel.getCentralDirectory().getFileHeaders();
-      for (FileHeader fileHeader : fileHeaders) {
-        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, 0,
-            0);
+      for (int i = 0; i < fileHeaders.size(); i++) {
+        FileHeader fileHeader = fileHeaders.get(i);
+        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64,
+            offsetOfEntry(i, COMPRESSED_SIZE_ZIP64), 0);
         assertThat(fileHeader.getAesExtraDataRecord()).isNull();
       }
     }
@@ -627,7 +631,7 @@ public class HeaderWriterIT extends AbstractIT {
   }
 
   private void verifyZip64ExtendedInfo(Zip64ExtendedInfo zip64ExtendedInfo, long compressedSize, long uncompressedSize,
-                                       int offsetStartOfLocalFileHeader, int diskNumberStart) {
+                                       long offsetStartOfLocalFileHeader, int diskNumberStart) {
     assertThat(zip64ExtendedInfo).isNotNull();
     assertThat(zip64ExtendedInfo.getCompressedSize()).isEqualTo(compressedSize);
     assertThat(zip64ExtendedInfo.getUncompressedSize()).isEqualTo(uncompressedSize);
@@ -689,6 +693,7 @@ public class HeaderWriterIT extends AbstractIT {
       fileHeader.setGeneralPurposeFlag(generateGeneralPurposeBytes(true));
       fileHeader.setCompressedSize(compressedSize);
       fileHeader.setUncompressedSize(uncompressedSize);
+      fileHeader.setOffsetLocalHeader(offsetOfEntry(i, compressedSize));
       fileHeader.setCompressionMethod(CompressionMethod.DEFLATE);
       fileHeader.setExternalFileAttributes(EXTERNAL_FILE_ATTRIBUTES);
       fileHeader.setFileComment(FILE_COMMENT_PREFIX + i);
@@ -697,6 +702,10 @@ public class HeaderWriterIT extends AbstractIT {
     }
 
     return fileHeaders;
+  }
+
+  private long offsetOfEntry(int index, long compressedSize) {
+    return index * (compressedSize + InternalZipConstants.MIN_LOCAL_FILE_HEADER_SIZE);
   }
 
   private void addExtraDataRecordToFirstFileHeader(ZipModel zipModel, byte[] data) {

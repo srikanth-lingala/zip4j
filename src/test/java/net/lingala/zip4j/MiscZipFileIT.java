@@ -29,6 +29,7 @@ import java.util.concurrent.ThreadFactory;
 import static java.util.Collections.singletonList;
 import static net.lingala.zip4j.testutils.TestUtils.getFileNamesOfFiles;
 import static net.lingala.zip4j.testutils.TestUtils.getTestFileFromResources;
+import static net.lingala.zip4j.util.InternalZipConstants.MAX_ENTRY_PATH_DEPTH;
 import static net.lingala.zip4j.util.Zip4jUtil.epochToExtendedDosTime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
@@ -777,6 +778,128 @@ public class MiscZipFileIT extends AbstractIT {
       }
     }
     return filteredThreads;
+  }
+
+  @Test
+  public void testExtractAllWithPathDepthExceedingMaxThrowsException() throws IOException {
+    StringBuilder deepName = new StringBuilder();
+    for (int i = 0; i <= MAX_ENTRY_PATH_DEPTH; i++) {
+      deepName.append("a/");
+    }
+    deepName.append("file.txt");
+
+    ZipParameters zipParameters = new ZipParameters();
+    zipParameters.setFileNameInZip(deepName.toString());
+
+    ZipFile zipFile = new ZipFile(generatedZipFile);
+    zipFile.addFile(TestUtils.getTestFileFromResources("sample_text1.txt"), zipParameters);
+
+    try {
+      zipFile.extractAll(outputFolder.getAbsolutePath());
+      fail("Should have thrown ZipException for excessively deep entry path");
+    } catch (ZipException e) {
+      assertThat(e).hasMessageContaining("exceeds maximum allowed depth");
+      assertThat(e).hasMessageContaining(String.valueOf(MAX_ENTRY_PATH_DEPTH));
+    }
+  }
+
+  @Test
+  public void testExtractAllWithPathDepthAtMaxSucceeds() throws IOException {
+    StringBuilder deepName = new StringBuilder();
+    for (int i = 0; i < MAX_ENTRY_PATH_DEPTH; i++) {
+      deepName.append("a/");
+    }
+    deepName.append("file.txt");
+
+    ZipParameters zipParameters = new ZipParameters();
+    zipParameters.setFileNameInZip(deepName.toString());
+
+    ZipFile zipFile = new ZipFile(generatedZipFile);
+    zipFile.addFile(TestUtils.getTestFileFromResources("sample_text1.txt"), zipParameters);
+
+    // Depth exactly at the limit should not throw
+    zipFile.extractAll(outputFolder.getAbsolutePath());
+  }
+
+  @Test
+  public void testExtractAllWithPathDepthOneOverMaxThrowsException() throws IOException {
+    // Boundary: exactly MAX_ENTRY_PATH_DEPTH + 1 separators
+    StringBuilder deepName = new StringBuilder();
+    for (int i = 0; i <= MAX_ENTRY_PATH_DEPTH; i++) {
+      deepName.append("d/");
+    }
+
+    ZipParameters zipParameters = new ZipParameters();
+    zipParameters.setFileNameInZip(deepName.toString());
+
+    ZipFile zipFile = new ZipFile(generatedZipFile);
+    zipFile.addFile(TestUtils.getTestFileFromResources("sample_text1.txt"), zipParameters);
+
+    try {
+      zipFile.extractAll(outputFolder.getAbsolutePath());
+      fail("Should have thrown ZipException for directory entry one over max depth");
+    } catch (ZipException e) {
+      assertThat(e).hasMessageContaining("exceeds maximum allowed depth");
+    }
+  }
+
+  @Test
+  public void testExtractAllWithBackslashSeparatorsExceedingMaxThrowsException() throws IOException {
+    // The depth check counts both '/' and '\\' as separators
+    StringBuilder deepName = new StringBuilder();
+    for (int i = 0; i <= MAX_ENTRY_PATH_DEPTH; i++) {
+      deepName.append("a\\");
+    }
+    deepName.append("file.txt");
+
+    ZipParameters zipParameters = new ZipParameters();
+    zipParameters.setFileNameInZip(deepName.toString());
+
+    ZipFile zipFile = new ZipFile(generatedZipFile);
+    zipFile.addFile(TestUtils.getTestFileFromResources("sample_text1.txt"), zipParameters);
+
+    try {
+      zipFile.extractAll(outputFolder.getAbsolutePath());
+      fail("Should have thrown ZipException for backslash-separated deep entry path");
+    } catch (ZipException e) {
+      assertThat(e).hasMessageContaining("exceeds maximum allowed depth");
+    }
+  }
+
+  @Test
+  public void testExtractFileWithPathDepthExceedingMaxThrowsException() throws IOException {
+    StringBuilder deepName = new StringBuilder();
+    for (int i = 0; i <= MAX_ENTRY_PATH_DEPTH; i++) {
+      deepName.append("a/");
+    }
+    deepName.append("file.txt");
+
+    ZipParameters zipParameters = new ZipParameters();
+    zipParameters.setFileNameInZip(deepName.toString());
+
+    ZipFile zipFile = new ZipFile(generatedZipFile);
+    zipFile.addFile(TestUtils.getTestFileFromResources("sample_text1.txt"), zipParameters);
+
+    try {
+      zipFile.extractFile(deepName.toString(), outputFolder.getAbsolutePath());
+      fail("Should have thrown ZipException for excessively deep entry path via extractFile");
+    } catch (ZipException e) {
+      assertThat(e).hasMessageContaining("exceeds maximum allowed depth");
+    }
+  }
+
+  @Test
+  public void testExtractAllWithShallowPathSucceeds() throws IOException {
+    ZipParameters zipParameters = new ZipParameters();
+    zipParameters.setFileNameInZip("level1/level2/level3/file.txt");
+
+    ZipFile zipFile = new ZipFile(generatedZipFile);
+    zipFile.addFile(TestUtils.getTestFileFromResources("sample_text1.txt"), zipParameters);
+
+    zipFile.extractAll(outputFolder.getAbsolutePath());
+
+    File extractedFile = new File(outputFolder, "level1/level2/level3/file.txt");
+    assertThat(extractedFile).exists();
   }
 
   private void verifyLastModifiedFileTime(ZipFile zipFile, String entryNameInZipToVerify,
