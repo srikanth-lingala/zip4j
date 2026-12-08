@@ -2,6 +2,7 @@ package net.lingala.zip4j.util;
 
 import org.junit.After;
 import org.junit.Before;
+import org.junit.BeforeClass;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -19,14 +20,21 @@ import java.util.HashSet;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyZeroInteractions;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-public class FileUtilsTestLinuxAndMac {
+public class FileUtilsLinuxAndMacTest {
 
   private static final String ACTUAL_OS = System.getProperty("os.name");
+
+  @BeforeClass
+  public static void initializeMockito() {
+    // Mockito attaches its agent on first use, which fails if os.name has been changed by then
+    mock(Path.class);
+  }
 
   @Before
   public void setup() {
@@ -55,7 +63,7 @@ public class FileUtilsTestLinuxAndMac {
 
     FileUtils.setFileAttributes(path, new byte[4]);
 
-    verifyZeroInteractions(posixFileAttributeView);
+    verifyNoInteractions(posixFileAttributeView);
   }
 
   @Test
@@ -68,7 +76,7 @@ public class FileUtilsTestLinuxAndMac {
 
     FileUtils.setFileAttributes(path, new byte[]{0, 0, thirdByte, fourthByte});
 
-    ArgumentCaptor<Set> permissionsCaptor = ArgumentCaptor.forClass(Set.class);
+    ArgumentCaptor<Set<PosixFilePermission>> permissionsCaptor = ArgumentCaptor.captor();
     verify(posixFileAttributeView).setPermissions(permissionsCaptor.capture());
     verifyAllPermissionSet(permissionsCaptor.getValue());
   }
@@ -148,7 +156,8 @@ public class FileUtilsTestLinuxAndMac {
   }
 
   private PosixFileAttributeView mockPosixFileAttributeView(Path path, boolean isDirectory) throws IOException {
-    FileSystemProvider fileSystemProvider = mock(FileSystemProvider.class);
+    // Real methods, so that readAttributesIfExists (used by Files since Java 20) delegates to the stubbed readAttributes
+    FileSystemProvider fileSystemProvider = mock(FileSystemProvider.class, CALLS_REAL_METHODS);
     FileSystem fileSystem = mock(FileSystem.class);
     PosixFileAttributeView posixFileAttributeView = mock(PosixFileAttributeView.class);
 

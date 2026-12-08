@@ -37,6 +37,7 @@ import java.util.List;
 
 import static net.lingala.zip4j.util.Zip4jUtil.epochToExtendedDosTime;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class HeaderWriterIT extends AbstractIT {
 
@@ -57,6 +58,21 @@ public class HeaderWriterIT extends AbstractIT {
   private RawIO rawIO = new RawIO();
   private HeaderWriter headerWriter = new HeaderWriter();
   private HeaderReader headerReader = new HeaderReader();
+
+  @Test
+  public void testCentralDirectoryLargerThanSplitLengthFailsWithoutRollover() throws IOException {
+    ZipModel zipModel = createZipModel(1000);
+    File headersFile = new File(temporaryFolder.getRoot(), "headers.zip");
+
+    try (SplitOutputStream splitOutputStream = new SplitOutputStream(headersFile, 65536);
+         CountingOutputStream outputStream = new CountingOutputStream(splitOutputStream)) {
+      assertThatThrownBy(() -> headerWriter.finalizeZipFile(zipModel, outputStream, InternalZipConstants.CHARSET_UTF_8))
+          .isInstanceOf(ZipException.class)
+          .hasMessageContaining("exceeds split length");
+      assertThat(splitOutputStream.getCurrentSplitFileCounter()).isZero();
+    }
+    assertThat(new File(temporaryFolder.getRoot(), "headers.z01")).doesNotExist();
+  }
 
   @Test
   public void testWriteLocalFileHeaderSimpleLocalFileHeaderSuccessScenario() throws IOException {
@@ -253,9 +269,10 @@ public class HeaderWriterIT extends AbstractIT {
       verifyZipModel(readZipModel, 10, COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, true);
 
       List<FileHeader> fileHeaders = readZipModel.getCentralDirectory().getFileHeaders();
-      for (FileHeader fileHeader : fileHeaders) {
-        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, 0,
-            0);
+      for (int i = 0; i < fileHeaders.size(); i++) {
+        FileHeader fileHeader = fileHeaders.get(i);
+        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64,
+            offsetOfEntry(i, COMPRESSED_SIZE_ZIP64), 0);
         assertThat(fileHeader.getAesExtraDataRecord()).isNull();
       }
     }
@@ -298,9 +315,10 @@ public class HeaderWriterIT extends AbstractIT {
       verifyZipModel(readZipModel, 10, COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, true);
 
       List<FileHeader> fileHeaders = readZipModel.getCentralDirectory().getFileHeaders();
-      for (FileHeader fileHeader : fileHeaders) {
-        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, 0,
-            0);
+      for (int i = 0; i < fileHeaders.size(); i++) {
+        FileHeader fileHeader = fileHeaders.get(i);
+        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64,
+            offsetOfEntry(i, COMPRESSED_SIZE_ZIP64), 0);
         assertThat(fileHeader.getAesExtraDataRecord()).isNull();
       }
     }
@@ -320,9 +338,10 @@ public class HeaderWriterIT extends AbstractIT {
       verifyZipModel(readZipModel, 10, COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, true);
 
       List<FileHeader> fileHeaders = readZipModel.getCentralDirectory().getFileHeaders();
-      for (FileHeader fileHeader : fileHeaders) {
-        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, 0,
-            0);
+      for (int i = 0; i < fileHeaders.size(); i++) {
+        FileHeader fileHeader = fileHeaders.get(i);
+        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64,
+            offsetOfEntry(i, COMPRESSED_SIZE_ZIP64), 0);
         assertThat(fileHeader.getAesExtraDataRecord()).isNull();
       }
     }
@@ -380,9 +399,10 @@ public class HeaderWriterIT extends AbstractIT {
       verifyZipModel(readZipModel, 10, COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, true);
 
       List<FileHeader> fileHeaders = readZipModel.getCentralDirectory().getFileHeaders();
-      for (FileHeader fileHeader : fileHeaders) {
-        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64, 0,
-            0);
+      for (int i = 0; i < fileHeaders.size(); i++) {
+        FileHeader fileHeader = fileHeaders.get(i);
+        verifyZip64ExtendedInfo(fileHeader.getZip64ExtendedInfo(), COMPRESSED_SIZE_ZIP64, UNCOMPRESSED_SIZE_ZIP64,
+            offsetOfEntry(i, COMPRESSED_SIZE_ZIP64), 0);
         assertThat(fileHeader.getAesExtraDataRecord()).isNull();
       }
     }
@@ -627,7 +647,7 @@ public class HeaderWriterIT extends AbstractIT {
   }
 
   private void verifyZip64ExtendedInfo(Zip64ExtendedInfo zip64ExtendedInfo, long compressedSize, long uncompressedSize,
-                                       int offsetStartOfLocalFileHeader, int diskNumberStart) {
+                                       long offsetStartOfLocalFileHeader, int diskNumberStart) {
     assertThat(zip64ExtendedInfo).isNotNull();
     assertThat(zip64ExtendedInfo.getCompressedSize()).isEqualTo(compressedSize);
     assertThat(zip64ExtendedInfo.getUncompressedSize()).isEqualTo(uncompressedSize);
@@ -689,6 +709,7 @@ public class HeaderWriterIT extends AbstractIT {
       fileHeader.setGeneralPurposeFlag(generateGeneralPurposeBytes(true));
       fileHeader.setCompressedSize(compressedSize);
       fileHeader.setUncompressedSize(uncompressedSize);
+      fileHeader.setOffsetLocalHeader(offsetOfEntry(i, compressedSize));
       fileHeader.setCompressionMethod(CompressionMethod.DEFLATE);
       fileHeader.setExternalFileAttributes(EXTERNAL_FILE_ATTRIBUTES);
       fileHeader.setFileComment(FILE_COMMENT_PREFIX + i);
@@ -697,6 +718,10 @@ public class HeaderWriterIT extends AbstractIT {
     }
 
     return fileHeaders;
+  }
+
+  private long offsetOfEntry(int index, long compressedSize) {
+    return index * (compressedSize + InternalZipConstants.MIN_LOCAL_FILE_HEADER_SIZE);
   }
 
   private void addExtraDataRecordToFirstFileHeader(ZipModel zipModel, byte[] data) {

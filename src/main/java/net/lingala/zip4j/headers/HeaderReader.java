@@ -41,12 +41,22 @@ import java.io.RandomAccessFile;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static net.lingala.zip4j.headers.HeaderUtil.decodeStringWithCharset;
 import static net.lingala.zip4j.util.BitUtils.isBitSet;
 import static net.lingala.zip4j.util.InternalZipConstants.ENDHDR;
 import static net.lingala.zip4j.util.InternalZipConstants.MAX_COMMENT_SIZE;
+import static net.lingala.zip4j.util.InternalZipConstants.MAX_FILE_NAME_LENGTH;
+import static net.lingala.zip4j.util.InternalZipConstants.MAX_TOTAL_CD_STRING_BYTES;
+import static net.lingala.zip4j.util.InternalZipConstants.MAX_EXTRA_DATA_RECORDS_PER_ENTRY;
+import static net.lingala.zip4j.util.InternalZipConstants.DEFAULT_MAX_TOTAL_EXTRA_FIELD_SIZE;
+import static net.lingala.zip4j.util.InternalZipConstants.MIN_CENTRAL_DIRECTORY_ENTRY_SIZE;
+import static net.lingala.zip4j.util.InternalZipConstants.MIN_LOCAL_FILE_HEADER_SIZE;
 import static net.lingala.zip4j.util.InternalZipConstants.ZIP4J_DEFAULT_CHARSET;
 import static net.lingala.zip4j.util.InternalZipConstants.ZIP_64_NUMBER_OF_ENTRIES_LIMIT;
 import static net.lingala.zip4j.util.InternalZipConstants.ZIP_64_SIZE_LIMIT;
@@ -60,6 +70,18 @@ public class HeaderReader {
   private ZipModel zipModel;
   private final RawIO rawIO = new RawIO();
   private final byte[] intBuff = new byte[4];
+  private final long maxTotalCdStringBytes;
+
+  public HeaderReader() {
+    this(MAX_TOTAL_CD_STRING_BYTES);
+  }
+
+  // Package-private for testability; caps the total bytes of file name and comment
+  // strings retained across all central directory entries to bound heap usage from
+  // Cp437-to-UTF-16 string expansion (CWE-770).
+  HeaderReader(long maxTotalCdStringBytes) {
+    this.maxTotalCdStringBytes = maxTotalCdStringBytes;
+  }
 
   public ZipModel readAllHeaders(RandomAccessFile zip4jRaf, Zip4jConfig zip4jConfig) throws IOException {
 
@@ -135,14 +157,29 @@ public class HeaderReader {
   private CentralDirectory readCentralDirectory(RandomAccessFile zip4jRaf, RawIO rawIO, Charset charset) throws IOException {
     CentralDirectory centralDirectory = new CentralDirectory();
     List<FileHeader> fileHeaders = new ArrayList<>();
+    Set<String> seenOffsets = new HashSet<>();
 
     long offSetStartCentralDir = HeaderUtil.getOffsetStartOfCentralDirectory(zipModel);
     long centralDirEntryCount = getNumberOfEntriesInCentralDirectory(zipModel);
+
+    // Validate entry count against the available central directory size to prevent
+    // excessive allocation from a crafted EOCD entry count.
+    // NumberedSplitRandomAccessFile.length() only covers the current part, so it cannot be used as a bound.
+    long availableCentralDirSize = zip4jRaf.length() - offSetStartCentralDir;
+    if (!(zip4jRaf instanceof NumberedSplitRandomAccessFile) && availableCentralDirSize > 0
+        && centralDirEntryCount > availableCentralDirSize / MIN_CENTRAL_DIRECTORY_ENTRY_SIZE) {
+      throw new ZipException("Invalid number of central directory entries: claimed " + centralDirEntryCount
+          + " but central directory size can hold at most " + (availableCentralDirSize / MIN_CENTRAL_DIRECTORY_ENTRY_SIZE));
+    }
+
+    long maxTotalExtraFieldSize = resolveMaxTotalExtraFieldSize();
+    long totalExtraFieldBytes = 0;
 
     zip4jRaf.seek(offSetStartCentralDir);
 
     byte[] shortBuff = new byte[2];
     byte[] intBuff = new byte[4];
+    long totalStringBytes = 0;
 
     for (int i = 0; i < centralDirEntryCount; i++) {
       FileHeader fileHeader = new FileHeader();
@@ -190,7 +227,17 @@ public class HeaderReader {
       zip4jRaf.readFully(intBuff);
       fileHeader.setOffsetLocalHeader(rawIO.readLongLittleEndian(intBuff, 0));
 
+      totalStringBytes += fileNameLength + fileCommentLength;
+      if (totalStringBytes > maxTotalCdStringBytes) {
+        throw new ZipException("Aggregate file name and comment size in central directory ("
+            + totalStringBytes + " bytes) exceeds limit of " + maxTotalCdStringBytes + " bytes");
+      }
+
       if (fileNameLength > 0) {
+        if (fileNameLength > MAX_FILE_NAME_LENGTH) {
+          throw new ZipException("File name length exceeds maximum allowed length of " + MAX_FILE_NAME_LENGTH
+              + " bytes in central directory entry #" + (i + 1));
+        }
         byte[] fileNameBuff = new byte[fileNameLength];
         zip4jRaf.readFully(fileNameBuff);
         String fileName = decodeStringWithCharset(fileNameBuff, fileHeader.isFileNameUTF8Encoded(), charset);
@@ -199,12 +246,34 @@ public class HeaderReader {
         throw new ZipException("Invalid entry name in file header");
       }
 
+      totalExtraFieldBytes += fileHeader.getExtraFieldLength();
+      if (totalExtraFieldBytes > maxTotalExtraFieldSize) {
+        throw new ZipException("Total extra field data (" + totalExtraFieldBytes
+            + " bytes) exceeds the allowed budget of " + maxTotalExtraFieldSize
+            + " bytes. This limit prevents excessive memory allocation from crafted"
+            + " archives. Override with -Dzip4j.maxTotalExtraFieldSize=<bytes>");
+      }
+
       fileHeader.setDirectory(isDirectory(fileHeader.getExternalFileAttributes(), fileHeader.getFileName()));
       readExtraDataRecords(zip4jRaf, fileHeader);
       readZip64ExtendedInfo(fileHeader, rawIO);
       readAesExtraDataRecord(fileHeader, rawIO);
 
+      // Entries sharing a local file header re-inflate the same data (decompression bomb). Extraction ignores
+      // the disk number for non-split archives, so the key must too or forged disk numbers bypass this check.
+      String offsetKey = zipModel.isSplitArchive()
+          ? fileHeader.getDiskNumberStart() + ":" + fileHeader.getOffsetLocalHeader()
+          : String.valueOf(fileHeader.getOffsetLocalHeader());
+      if (!fileHeader.isDirectory() && !seenOffsets.add(offsetKey)) {
+        throw new ZipException("Corrupt zip file: multiple central directory entries point to the same local file header offset: "
+            + fileHeader.getOffsetLocalHeader() + " on disk " + fileHeader.getDiskNumberStart());
+      }
+
       if (fileCommentLength > 0) {
+        if (fileCommentLength > MAX_FILE_NAME_LENGTH) {
+          throw new ZipException("File comment length exceeds maximum allowed length of " + MAX_FILE_NAME_LENGTH
+              + " bytes in central directory entry #" + (i + 1));
+        }
         byte[] fileCommentBuff = new byte[fileCommentLength];
         zip4jRaf.readFully(fileCommentBuff);
         fileHeader.setFileComment(decodeStringWithCharset(fileCommentBuff, fileHeader.isFileNameUTF8Encoded(), charset));
@@ -221,6 +290,7 @@ public class HeaderReader {
       fileHeaders.add(fileHeader);
     }
 
+    assertEntriesDoNotOverlap(fileHeaders);
     centralDirectory.setFileHeaders(fileHeaders);
 
     DigitalSignature digitalSignature = new DigitalSignature();
@@ -236,6 +306,45 @@ public class HeaderReader {
     }
 
     return centralDirectory;
+  }
+
+  // Entries with overlapping data re-inflate the same bytes (decompression bomb)
+  private void assertEntriesDoNotOverlap(List<FileHeader> fileHeaders) throws ZipException {
+    List<FileHeader> entriesWithData = new ArrayList<>();
+    for (FileHeader fileHeader : fileHeaders) {
+      if (fileHeader.getCompressedSize() < 0 || fileHeader.getOffsetLocalHeader() < 0) {
+        throw new ZipException("Corrupt zip file: invalid size or offset for entry: " + fileHeader.getFileName());
+      }
+      if (fileHeader.getCompressedSize() > 0) {
+        entriesWithData.add(fileHeader);
+      }
+    }
+
+    // Offsets are relative to a disk only in split archives. Extraction ignores the disk number otherwise.
+    final boolean isSplitArchive = zipModel.isSplitArchive();
+    Collections.sort(entriesWithData, new Comparator<FileHeader>() {
+      @Override
+      public int compare(FileHeader first, FileHeader second) {
+        if (isSplitArchive && first.getDiskNumberStart() != second.getDiskNumberStart()) {
+          return Integer.compare(first.getDiskNumberStart(), second.getDiskNumberStart());
+        }
+        return Long.compare(first.getOffsetLocalHeader(), second.getOffsetLocalHeader());
+      }
+    });
+
+    for (int i = 1; i < entriesWithData.size(); i++) {
+      FileHeader previous = entriesWithData.get(i - 1);
+      FileHeader current = entriesWithData.get(i);
+      if (isSplitArchive && previous.getDiskNumberStart() != current.getDiskNumberStart()) {
+        continue;
+      }
+
+      long spaceForData = current.getOffsetLocalHeader() - previous.getOffsetLocalHeader() - MIN_LOCAL_FILE_HEADER_SIZE;
+      if (previous.getCompressedSize() > spaceForData) {
+        throw new ZipException("Corrupt zip file: data of entry " + previous.getFileName()
+            + " overlaps entry " + current.getFileName());
+      }
+    }
   }
 
   private void readExtraDataRecords(RandomAccessFile zip4jRaf, FileHeader fileHeader)
@@ -307,6 +416,9 @@ public class HeaderReader {
     int counter = 0;
     List<ExtraDataRecord> extraDataRecords = new ArrayList<>();
     while (counter < extraFieldLength) {
+      if (extraDataRecords.size() >= MAX_EXTRA_DATA_RECORDS_PER_ENTRY) {
+        break;
+      }
       ExtraDataRecord extraDataRecord = new ExtraDataRecord();
       int header = rawIO.readShortLittleEndian(extraFieldBuf, counter);
       extraDataRecord.setHeader(header);
@@ -391,6 +503,14 @@ public class HeaderReader {
     //44 is the size of fixed variables in this record
     long extDataSecSize = zip64EndOfCentralDirectoryRecord.getSizeOfZip64EndCentralDirectoryRecord() - 44;
     if (extDataSecSize > 0) {
+      long remainingBytes = zip4jRaf.length() - zip4jRaf.getFilePointer();
+      if (extDataSecSize > remainingBytes) {
+        throw new ZipException("Invalid zip64 extensible data sector size: claimed " + extDataSecSize
+            + " bytes but only " + remainingBytes + " bytes remaining in file");
+      }
+      if (extDataSecSize > Integer.MAX_VALUE) {
+        throw new ZipException("Zip64 extensible data sector size too large: " + extDataSecSize);
+      }
       byte[] extDataSecRecBuf = new byte[(int) extDataSecSize];
       zip4jRaf.readFully(extDataSecRecBuf);
       zip64EndOfCentralDirectoryRecord.setExtensibleDataSector(extDataSecRecBuf);
@@ -555,6 +675,10 @@ public class HeaderReader {
     localFileHeader.setExtraFieldLength(rawIO.readShortLittleEndian(inputStream));
 
     if (fileNameLength > 0) {
+      if (fileNameLength > MAX_FILE_NAME_LENGTH) {
+        throw new ZipException("File name length exceeds maximum allowed length of " + MAX_FILE_NAME_LENGTH
+            + " bytes in local file header");
+      }
       byte[] fileNameBuf = new byte[fileNameLength];
       readFully(inputStream, fileNameBuf);
 
@@ -740,6 +864,20 @@ public class HeaderReader {
     }
 
     return fileName != null && (fileName.endsWith("/") || fileName.endsWith("\\"));
+  }
+
+  private static long resolveMaxTotalExtraFieldSize() {
+    String value = System.getProperty("zip4j.maxTotalExtraFieldSize");
+    if (value != null) {
+      try {
+        long parsed = Long.parseLong(value);
+        if (parsed > 0) {
+          return parsed;
+        }
+      } catch (NumberFormatException ignored) {
+      }
+    }
+    return DEFAULT_MAX_TOTAL_EXTRA_FIELD_SIZE;
   }
 
   private CompressionLevel determineCompressionLevel(byte generalPurposeFlag) {

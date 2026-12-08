@@ -49,16 +49,17 @@ public class FileUtilsTest {
 
   @Test
   public void testLastModifiedFileTimeForValidTimeSetsTime() throws IOException {
-    Path path = mock(Path.class);
-    FileSystemProvider fileSystemProvider = mockPath(path);
-    BasicFileAttributeView basicFileAttributeView = mock(BasicFileAttributeView.class);
-    when(fileSystemProvider.getFileAttributeView(path, BasicFileAttributeView.class))
-        .thenReturn(basicFileAttributeView);
+    Path tempFile = java.nio.file.Files.createTempFile("zip4j-test", ".tmp");
+    try {
+      long dosTime = Zip4jUtil.epochToExtendedDosTime(System.currentTimeMillis());
+      FileUtils.setFileLastModifiedTime(tempFile, dosTime);
 
-    long currentTime = System.currentTimeMillis();
-    FileUtils.setFileLastModifiedTime(path, currentTime);
-
-    verify(basicFileAttributeView).setTimes(FileTime.fromMillis(Zip4jUtil.dosToExtendedEpochTme(currentTime)), null, null);
+      FileTime expected = FileTime.fromMillis(Zip4jUtil.dosToExtendedEpochTme(dosTime));
+      FileTime actual = java.nio.file.Files.getLastModifiedTime(tempFile);
+      assertThat(actual).isEqualTo(expected);
+    } finally {
+      java.nio.file.Files.deleteIfExists(tempFile);
+    }
   }
 
   @Test
