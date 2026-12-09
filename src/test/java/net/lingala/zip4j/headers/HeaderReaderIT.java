@@ -567,6 +567,102 @@ public class HeaderReaderIT extends AbstractIT {
     }
   }
 
+  @Test
+  public void exactRepeatOfEntryIsSkipped() throws IOException {
+    // Some published jars (e.g. asm-util-5.0.3-sources.jar) list the same entry twice in the central directory
+    ZipModel zipModel = generateZipModel(3);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+    copyEntryDetails(headers.get(1), headers.get(2));
+
+    File headersFile = writeZipHeaders(zipModel);
+
+    try (RandomAccessFile raf = new RandomAccessFile(headersFile, RandomAccessFileMode.READ.getValue())) {
+      ZipModel readModel = headerReader.readAllHeaders(raf, buildDefaultConfig());
+      List<FileHeader> readHeaders = readModel.getCentralDirectory().getFileHeaders();
+      assertThat(readHeaders).hasSize(2);
+      assertThat(readHeaders.get(0).getFileName()).isEqualTo(headers.get(0).getFileName());
+      assertThat(readHeaders.get(1).getFileName()).isEqualTo(headers.get(1).getFileName());
+    }
+  }
+
+  @Test
+  public void manyExactRepeatsOfEntryAreAllSkipped() throws IOException {
+    ZipModel zipModel = generateZipModel(5);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+    for (int i = 2; i < headers.size(); i++) {
+      copyEntryDetails(headers.get(1), headers.get(i));
+    }
+
+    File headersFile = writeZipHeaders(zipModel);
+
+    try (RandomAccessFile raf = new RandomAccessFile(headersFile, RandomAccessFileMode.READ.getValue())) {
+      ZipModel readModel = headerReader.readAllHeaders(raf, buildDefaultConfig());
+      assertThat(readModel.getCentralDirectory().getFileHeaders()).hasSize(2);
+    }
+  }
+
+  @Test
+  public void sameOffsetWithDifferentNameIsRejected() throws IOException {
+    ZipModel zipModel = generateZipModel(3);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+    copyEntryDetails(headers.get(1), headers.get(2));
+    headers.get(2).setFileName("another-name.txt");
+
+    assertSameOffsetRejected(zipModel);
+  }
+
+  @Test
+  public void sameOffsetAndNameWithDifferentCrcIsRejected() throws IOException {
+    ZipModel zipModel = generateZipModel(3);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+    copyEntryDetails(headers.get(1), headers.get(2));
+    headers.get(2).setCrc(headers.get(1).getCrc() + 1);
+
+    assertSameOffsetRejected(zipModel);
+  }
+
+  @Test
+  public void sameOffsetAndNameWithDifferentSizeIsRejected() throws IOException {
+    ZipModel zipModel = generateZipModel(3);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+    copyEntryDetails(headers.get(1), headers.get(2));
+    headers.get(2).setUncompressedSize(headers.get(1).getUncompressedSize() + 1);
+
+    assertSameOffsetRejected(zipModel);
+  }
+
+  @Test
+  public void exactRepeatOnForgedDiskNumberInNonSplitArchiveIsRejected() throws IOException {
+    ZipModel zipModel = generateZipModel(3);
+    List<FileHeader> headers = zipModel.getCentralDirectory().getFileHeaders();
+    copyEntryDetails(headers.get(1), headers.get(2));
+    headers.get(2).setDiskNumberStart(headers.get(1).getDiskNumberStart() + 1);
+
+    assertSameOffsetRejected(zipModel);
+  }
+
+  private void assertSameOffsetRejected(ZipModel zipModel) throws IOException {
+    File headersFile = writeZipHeaders(zipModel);
+
+    try (RandomAccessFile raf = new RandomAccessFile(headersFile, RandomAccessFileMode.READ.getValue())) {
+      headerReader.readAllHeaders(raf, buildDefaultConfig());
+      fail("Should have thrown ZipException for entries sharing a local file header offset");
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains("multiple central directory entries point to the same local file header offset");
+    }
+  }
+
+  private void copyEntryDetails(FileHeader from, FileHeader to) {
+    to.setFileName(from.getFileName());
+    to.setOffsetLocalHeader(from.getOffsetLocalHeader());
+    to.setDiskNumberStart(from.getDiskNumberStart());
+    to.setCrc(from.getCrc());
+    to.setCompressedSize(from.getCompressedSize());
+    to.setUncompressedSize(from.getUncompressedSize());
+    to.setCompressionMethod(from.getCompressionMethod());
+    to.setGeneralPurposeFlag(from.getGeneralPurposeFlag().clone());
+  }
+
   private void testWithoutUtf8FileName(String fileName, String entryComment, boolean shouldFileNamesMatch,
                                        boolean unsetUtf8Flag) throws IOException {
     testWithoutUtf8FileName(fileName, entryComment, shouldFileNamesMatch, unsetUtf8Flag, null);

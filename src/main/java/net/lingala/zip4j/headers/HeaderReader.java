@@ -40,12 +40,13 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 import static net.lingala.zip4j.headers.HeaderUtil.decodeStringWithCharset;
 import static net.lingala.zip4j.util.BitUtils.isBitSet;
@@ -157,7 +158,7 @@ public class HeaderReader {
   private CentralDirectory readCentralDirectory(RandomAccessFile zip4jRaf, RawIO rawIO, Charset charset) throws IOException {
     CentralDirectory centralDirectory = new CentralDirectory();
     List<FileHeader> fileHeaders = new ArrayList<>();
-    Set<String> seenOffsets = new HashSet<>();
+    Map<String, FileHeader> seenHeaders = new HashMap<>();
 
     long offSetStartCentralDir = HeaderUtil.getOffsetStartOfCentralDirectory(zipModel);
     long centralDirEntryCount = getNumberOfEntriesInCentralDirectory(zipModel);
@@ -261,12 +262,22 @@ public class HeaderReader {
 
       // Entries sharing a local file header re-inflate the same data (decompression bomb). Extraction ignores
       // the disk number for non-split archives, so the key must too or forged disk numbers bypass this check.
-      String offsetKey = zipModel.isSplitArchive()
-          ? fileHeader.getDiskNumberStart() + ":" + fileHeader.getOffsetLocalHeader()
-          : String.valueOf(fileHeader.getOffsetLocalHeader());
-      if (!fileHeader.isDirectory() && !seenOffsets.add(offsetKey)) {
-        throw new ZipException("Corrupt zip file: multiple central directory entries point to the same local file header offset: "
-            + fileHeader.getOffsetLocalHeader() + " on disk " + fileHeader.getDiskNumberStart());
+      // An entry that is an exact repeat of an earlier one (some published jars have these) is skipped below
+      // instead of rejected: it adds no entry, so it cannot amplify anything.
+      boolean isExactRepeat = false;
+      if (!fileHeader.isDirectory()) {
+        String offsetKey = zipModel.isSplitArchive()
+            ? fileHeader.getDiskNumberStart() + ":" + fileHeader.getOffsetLocalHeader()
+            : String.valueOf(fileHeader.getOffsetLocalHeader());
+        FileHeader previousHeader = seenHeaders.put(offsetKey, fileHeader);
+        if (previousHeader != null) {
+          if (!isExactRepeat(previousHeader, fileHeader)) {
+            throw new ZipException("Corrupt zip file: multiple central directory entries point to the same local file header offset: "
+                + fileHeader.getOffsetLocalHeader() + " on disk " + fileHeader.getDiskNumberStart());
+          }
+          seenHeaders.put(offsetKey, previousHeader);
+          isExactRepeat = true;
+        }
       }
 
       if (fileCommentLength > 0) {
@@ -287,7 +298,9 @@ public class HeaderReader {
         }
       }
 
-      fileHeaders.add(fileHeader);
+      if (!isExactRepeat) {
+        fileHeaders.add(fileHeader);
+      }
     }
 
     assertEntriesDoNotOverlap(fileHeaders);
@@ -306,6 +319,16 @@ public class HeaderReader {
     }
 
     return centralDirectory;
+  }
+
+  private boolean isExactRepeat(FileHeader first, FileHeader second) {
+    return first.getFileName().equals(second.getFileName())
+        && first.getCrc() == second.getCrc()
+        && first.getCompressedSize() == second.getCompressedSize()
+        && first.getUncompressedSize() == second.getUncompressedSize()
+        && first.getCompressionMethod() == second.getCompressionMethod()
+        && first.getDiskNumberStart() == second.getDiskNumberStart()
+        && Arrays.equals(first.getGeneralPurposeFlag(), second.getGeneralPurposeFlag());
   }
 
   // Entries with overlapping data re-inflate the same bytes (decompression bomb)
