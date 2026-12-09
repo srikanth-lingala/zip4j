@@ -84,7 +84,7 @@ public class AesCipherUtil {
    *
    * @param derivedKey Derived Key
    * @param aesKeyStrength AES Key Strength
-   * @param opmode the operation mode of this cipher (this is one of
+   * @param optMode the operation mode of this cipher (this is one of
    * the following:
    * {@code ENCRYPT_MODE}, {@code DECRYPT_MODE},
    * {@code WRAP_MODE} or {@code UNWRAP_MODE})
