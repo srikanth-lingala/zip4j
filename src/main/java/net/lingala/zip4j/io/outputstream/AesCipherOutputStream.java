@@ -44,10 +44,11 @@ class AesCipherOutputStream extends CipherOutputStream<AESEncrypter> {
   @Override
   public void write(byte[] b, int off, int len) throws IOException {
     if (len >= (AES_BLOCK_SIZE - pendingBufferLength)) {
-      System.arraycopy(b, off, pendingBuffer, pendingBufferLength, (AES_BLOCK_SIZE - pendingBufferLength));
+      int lengthCopiedToPendingBuffer = AES_BLOCK_SIZE - pendingBufferLength;
+      System.arraycopy(b, off, pendingBuffer, pendingBufferLength, lengthCopiedToPendingBuffer);
       super.write(pendingBuffer, 0, pendingBuffer.length);
-      off = (AES_BLOCK_SIZE - pendingBufferLength);
-      len = len - off;
+      off = off + lengthCopiedToPendingBuffer;
+      len = len - lengthCopiedToPendingBuffer;
       pendingBufferLength = 0;
     } else {
       System.arraycopy(b, off, pendingBuffer, pendingBufferLength, len);
