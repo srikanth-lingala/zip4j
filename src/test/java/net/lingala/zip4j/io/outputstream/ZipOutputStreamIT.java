@@ -30,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static net.lingala.zip4j.testutils.TestUtils.getTestFileFromResources;
@@ -329,6 +330,41 @@ public class ZipOutputStreamIT extends AbstractIT {
 
     verifyZipFileByExtractingAllFiles(generatedZipFile, PASSWORD, outputFolder, 1, true);
     extractZipFileWithInputStream(generatedZipFile);
+  }
+
+  @Test
+  public void testStoreWithAesWritesOnlyTheRequestedRangeWhenOffsetIsNotZero() throws IOException {
+    byte[] buffer = new byte[256];
+    Arrays.fill(buffer, (byte) 'x');
+    for (int i = 0; i < 150; i++) {
+      buffer[48 + i] = (byte) i;
+    }
+    byte[] expectedEntryContent = Arrays.copyOfRange(buffer, 48, 198);
+
+    ZipParameters zipParameters = buildZipParameters(CompressionMethod.STORE, true, EncryptionMethod.AES,
+        AesKeyStrength.KEY_STRENGTH_256);
+    zipParameters.setFileNameInZip("offset.txt");
+    zipParameters.setEntrySize(expectedEntryContent.length);
+
+    try (ZipOutputStream zos = initializeZipOutputStream(true, InternalZipConstants.CHARSET_UTF_8)) {
+      zos.putNextEntry(zipParameters);
+      zos.write(buffer, 48, 70);
+      zos.write(buffer, 118, 80);
+      zos.closeEntry();
+    }
+
+    try (ZipFile zipFile = new ZipFile(generatedZipFile, PASSWORD)) {
+      FileHeader fileHeader = zipFile.getFileHeader("offset.txt");
+      ByteArrayOutputStream entryContent = new ByteArrayOutputStream();
+      byte[] readBuffer = new byte[16];
+      int readLen;
+      try (InputStream inputStream = zipFile.getInputStream(fileHeader)) {
+        while ((readLen = inputStream.read(readBuffer)) != -1) {
+          entryContent.write(readBuffer, 0, readLen);
+        }
+      }
+      assertThat(entryContent.toByteArray()).isEqualTo(expectedEntryContent);
+    }
   }
 
   @Test
