@@ -775,6 +775,39 @@ public class ExtractZipFileIT extends AbstractIT {
     zipFile.extractFile("sample.pdf", outputFolder.getPath());
   }
 
+  @Test
+  public void testExtractFileVerifiesCrcOfUnencryptedEntryWithAesExtraDataRecord() throws IOException {
+    ZipParameters zipParameters = createZipParameters(EncryptionMethod.AES, AesKeyStrength.KEY_STRENGTH_256);
+    zipParameters.setCompressionMethod(CompressionMethod.STORE);
+    ZipFile zipFile = new ZipFile(generatedZipFile, PASSWORD);
+    zipFile.addFile(getTestFileFromResources("sample_text1.txt"), zipParameters);
+
+    // Clear the encryption flag in both headers, leaving the aes extra data record in place. The entry is now read
+    // without decryption, so there is no aes mac check and only the crc can still detect the mismatch.
+    byte[] zipBytes = Files.readAllBytes(generatedZipFile.toPath());
+    zipBytes[6] &= ~1;
+    zipBytes[offsetOfFirstCentralDirectoryEntry(zipBytes) + 8] &= ~1;
+    Files.write(generatedZipFile.toPath(), zipBytes);
+
+    zipFile = new ZipFile(generatedZipFile, PASSWORD);
+    assertThat(zipFile.getFileHeader("sample_text1.txt").isEncrypted()).isFalse();
+
+    expectedException.expect(ZipException.class);
+    expectedException.expectMessage("Reached end of entry, but crc verification failed for sample_text1.txt");
+
+    zipFile.extractFile("sample_text1.txt", outputFolder.getPath());
+  }
+
+  private int offsetOfFirstCentralDirectoryEntry(byte[] zipBytes) {
+    for (int i = 0; i < zipBytes.length - 3; i++) {
+      if (zipBytes[i] == 0x50 && zipBytes[i + 1] == 0x4b && zipBytes[i + 2] == 0x01 && zipBytes[i + 3] == 0x02) {
+        return i;
+      }
+    }
+    fail("No central directory entry found in zip file");
+    return -1;
+  }
+
   private void addFileToZip(ZipFile zipFile, String fileName, EncryptionMethod encryptionMethod, String password) throws ZipException {
     ZipParameters zipParameters = new ZipParameters();
     zipParameters.setEncryptFiles(encryptionMethod != null);

@@ -351,7 +351,10 @@ public class ZipInputStream extends InputStream {
   }
 
   private void verifyCrc() throws IOException {
-    if (localFileHeader.getEncryptionMethod() == EncryptionMethod.AES
+    // An aes extra data record is only honoured when the entry is actually encrypted. Without the encryption flag
+    // the entry is read with a NoCipherInputStream, so nothing else verifies it.
+    if (localFileHeader.isEncrypted()
+        && localFileHeader.getEncryptionMethod() == EncryptionMethod.AES
         && localFileHeader.getAesExtraDataRecord().getAesVersion().equals(AesVersion.TWO)) {
       // Verification will be done in this case by AesCipherInputStream
       return;
