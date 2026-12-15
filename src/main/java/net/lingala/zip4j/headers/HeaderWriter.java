@@ -38,6 +38,7 @@ import java.nio.charset.Charset;
 import java.util.List;
 
 import static net.lingala.zip4j.headers.HeaderUtil.getBytesFromString;
+import static net.lingala.zip4j.headers.HeaderUtil.isUtf8FlagSet;
 import static net.lingala.zip4j.util.FileUtils.getZipFileNameWithoutExtension;
 import static net.lingala.zip4j.util.InternalZipConstants.ZIP_64_NUMBER_OF_ENTRIES_LIMIT;
 import static net.lingala.zip4j.util.InternalZipConstants.ZIP_64_SIZE_LIMIT;
@@ -93,7 +94,8 @@ public class HeaderWriter {
 
       byte[] fileNameBytes = new byte[0];
       if (isStringNotNullAndNotEmpty(localFileHeader.getFileName())) {
-        fileNameBytes = getBytesFromString(localFileHeader.getFileName(), charset);
+        fileNameBytes = getBytesFromString(localFileHeader.getFileName(),
+            isUtf8FlagSet(localFileHeader.getGeneralPurposeFlag()), charset);
       }
       rawIO.writeShortLittleEndian(byteArrayOutputStream, fileNameBytes.length);
 
@@ -432,7 +434,7 @@ public class HeaderWriter {
 
       byte[] fileNameBytes = new byte[0];
       if (isStringNotNullAndNotEmpty(fileHeader.getFileName())) {
-        fileNameBytes = getBytesFromString(fileHeader.getFileName(), charset);
+        fileNameBytes = getBytesFromString(fileHeader.getFileName(), isUtf8FlagSet(fileHeader.getGeneralPurposeFlag()), charset);
       }
       rawIO.writeShortLittleEndian(byteArrayOutputStream, fileNameBytes.length);
 
@@ -453,7 +455,7 @@ public class HeaderWriter {
       String fileComment = fileHeader.getFileComment();
       byte[] fileCommentBytes = new byte[0];
       if (isStringNotNullAndNotEmpty(fileComment)) {
-        fileCommentBytes = getBytesFromString(fileComment, charset);
+        fileCommentBytes = getBytesFromString(fileComment, isUtf8FlagSet(fileHeader.getGeneralPurposeFlag()), charset);
       }
       rawIO.writeShortLittleEndian(byteArrayOutputStream, fileCommentBytes.length);
 
