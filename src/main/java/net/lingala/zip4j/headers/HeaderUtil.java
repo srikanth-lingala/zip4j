@@ -3,6 +3,7 @@ package net.lingala.zip4j.headers;
 import net.lingala.zip4j.exception.ZipException;
 import net.lingala.zip4j.model.FileHeader;
 import net.lingala.zip4j.model.ZipModel;
+import net.lingala.zip4j.util.BitUtils;
 import net.lingala.zip4j.util.InternalZipConstants;
 
 import java.io.UnsupportedEncodingException;
@@ -54,6 +55,32 @@ public class HeaderUtil {
     }
 
     return string.getBytes(charset);
+  }
+
+  /**
+   * Counterpart of {@link #decodeStringWithCharset(byte[], boolean, Charset)}: encodes a file name or file comment
+   * with the same charset that is used to decode it, so that a header which is read and written again keeps its
+   * original bytes. Without an explicit charset, names of entries without the utf-8 flag are decoded with Cp437 and
+   * therefore have to be encoded with Cp437 as well.
+   */
+  public static byte[] getBytesFromString(String string, boolean isUtf8Encoded, Charset charset) {
+    if (charset != null) {
+      return string.getBytes(charset);
+    }
+
+    if (isUtf8Encoded) {
+      return string.getBytes(InternalZipConstants.CHARSET_UTF_8);
+    }
+
+    try {
+      return string.getBytes(ZIP_STANDARD_CHARSET_NAME);
+    } catch (UnsupportedEncodingException e) {
+      return string.getBytes();
+    }
+  }
+
+  public static boolean isUtf8FlagSet(byte[] generalPurposeFlag) {
+    return generalPurposeFlag != null && generalPurposeFlag.length > 1 && BitUtils.isBitSet(generalPurposeFlag[1], 3);
   }
 
   public static long getOffsetStartOfCentralDirectory(ZipModel zipModel) {

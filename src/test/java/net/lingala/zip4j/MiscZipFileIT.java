@@ -1,8 +1,10 @@
 package net.lingala.zip4j;
 
 import net.lingala.zip4j.exception.ZipException;
+import net.lingala.zip4j.io.inputstream.ZipInputStream;
 import net.lingala.zip4j.model.ExtraDataRecord;
 import net.lingala.zip4j.model.FileHeader;
+import net.lingala.zip4j.model.LocalFileHeader;
 import net.lingala.zip4j.model.ZipParameters;
 import net.lingala.zip4j.progress.ProgressMonitor;
 import net.lingala.zip4j.model.enums.AesKeyStrength;
@@ -21,6 +23,7 @@ import java.nio.file.Paths;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -34,6 +37,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.fail;
 
 public class MiscZipFileIT extends AbstractIT {
+
+  private static final String CP437_FILE_NAME = "Gr\u00fc\u00dfe.txt";
 
   @Test
   public void testMergeSplitZipFilesMergesSuccessfully() throws IOException {
@@ -935,6 +940,127 @@ public class MiscZipFileIT extends AbstractIT {
 
       File extractedFile = new File(outputFolder, "level1/level2/level3/file.txt");
       assertThat(extractedFile).exists();
+    }
+  }
+
+  @Test
+  public void testSetCommentKeepsNamesOfEntriesWithoutUtf8Flag() throws IOException {
+    createZipWithCp437EncodedNames();
+
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      zipFile.setComment("SOME_COMMENT");
+    }
+
+    verifyCp437EncodedNames(Arrays.asList(CP437_FILE_NAME, "other.txt"));
+  }
+
+  @Test
+  public void testRemoveFileKeepsNamesOfEntriesWithoutUtf8Flag() throws IOException {
+    createZipWithCp437EncodedNames();
+
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      zipFile.removeFile("other.txt");
+    }
+
+    verifyCp437EncodedNames(singletonList(CP437_FILE_NAME));
+  }
+
+  @Test
+  public void testRenameFileKeepsNamesOfOtherEntriesWithoutUtf8Flag() throws IOException {
+    createZipWithCp437EncodedNames();
+
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      zipFile.renameFile("other.txt", "renamed.txt");
+    }
+
+    verifyCp437EncodedNames(Arrays.asList(CP437_FILE_NAME, "renamed.txt"));
+  }
+
+  @Test
+  public void testAddStreamKeepsNamesOfEntriesWithoutUtf8Flag() throws IOException {
+    createZipWithCp437EncodedNames();
+
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      ZipParameters zipParameters = new ZipParameters();
+      zipParameters.setFileNameInZip("added.txt");
+      zipFile.addStream(new ByteArrayInputStream("added".getBytes()), zipParameters);
+    }
+
+    verifyCp437EncodedNames(Arrays.asList(CP437_FILE_NAME, "other.txt", "added.txt"));
+  }
+
+  @Test
+  public void testRenameEntryWithoutUtf8FlagToNameOutsideCp437() throws IOException {
+    createZipWithCp437EncodedNames();
+    String newFileName = "\u65e5\u672c\u8a9e.txt";
+
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      zipFile.renameFile(CP437_FILE_NAME, newFileName);
+    }
+
+    try (java.util.zip.ZipFile jdkZipFile = new java.util.zip.ZipFile(generatedZipFile, InternalZipConstants.CHARSET_UTF_8)) {
+      assertThat(jdkZipFile.getEntry(newFileName)).isNotNull();
+    }
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      assertThat(zipFile.getFileHeader(newFileName).isFileNameUTF8Encoded()).isTrue();
+      verifyEntryContent(zipFile, newFileName, CP437_FILE_NAME);
+      verifyEntryContent(zipFile, "other.txt", "other.txt");
+    }
+    try (ZipInputStream zipInputStream = new ZipInputStream(new FileInputStream(generatedZipFile))) {
+      assertThat(zipInputStream.getNextEntry().getFileName()).isEqualTo(newFileName);
+    }
+  }
+
+  private void createZipWithCp437EncodedNames() throws IOException {
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      zipFile.setCharset(Charset.forName("Cp437"));
+      for (String fileName : Arrays.asList(CP437_FILE_NAME, "other.txt")) {
+        ZipParameters zipParameters = new ZipParameters();
+        zipParameters.setFileNameInZip(fileName);
+        zipFile.addStream(new ByteArrayInputStream(fileName.getBytes(InternalZipConstants.CHARSET_UTF_8)), zipParameters);
+      }
+    }
+
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      assertThat(zipFile.getFileHeader(CP437_FILE_NAME).isFileNameUTF8Encoded()).isFalse();
+    }
+  }
+
+  private void verifyCp437EncodedNames(List<String> expectedFileNames) throws IOException {
+    // central directory, as read by another implementation
+    List<String> namesInCentralDirectory = new ArrayList<>();
+    try (java.util.zip.ZipFile jdkZipFile = new java.util.zip.ZipFile(generatedZipFile, Charset.forName("Cp437"))) {
+      Collections.list(jdkZipFile.entries()).forEach(entry -> namesInCentralDirectory.add(entry.getName()));
+    }
+    assertThat(namesInCentralDirectory).containsExactlyInAnyOrderElementsOf(expectedFileNames);
+
+    // local file headers
+    List<String> namesInLocalFileHeaders = new ArrayList<>();
+    try (ZipInputStream zipInputStream = new ZipInputStream(new FileInputStream(generatedZipFile))) {
+      LocalFileHeader localFileHeader;
+      while ((localFileHeader = zipInputStream.getNextEntry()) != null) {
+        namesInLocalFileHeaders.add(localFileHeader.getFileName());
+      }
+    }
+    assertThat(namesInLocalFileHeaders).containsExactlyInAnyOrderElementsOf(expectedFileNames);
+
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      for (String expectedFileName : expectedFileNames) {
+        assertThat(zipFile.getFileHeader(expectedFileName)).isNotNull();
+      }
+      verifyEntryContent(zipFile, CP437_FILE_NAME, CP437_FILE_NAME);
+    }
+  }
+
+  private void verifyEntryContent(ZipFile zipFile, String fileName, String expectedContent) throws IOException {
+    try (InputStream inputStream = zipFile.getInputStream(zipFile.getFileHeader(fileName))) {
+      ByteArrayOutputStream content = new ByteArrayOutputStream();
+      byte[] buffer = new byte[512];
+      int readLength;
+      while ((readLength = inputStream.read(buffer)) != -1) {
+        content.write(buffer, 0, readLength);
+      }
+      assertThat(new String(content.toByteArray(), InternalZipConstants.CHARSET_UTF_8)).isEqualTo(expectedContent);
     }
   }
 

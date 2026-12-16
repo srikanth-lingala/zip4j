@@ -9,6 +9,7 @@ import net.lingala.zip4j.model.Zip4jConfig;
 import net.lingala.zip4j.model.ZipModel;
 import net.lingala.zip4j.model.enums.RandomAccessFileMode;
 import net.lingala.zip4j.progress.ProgressMonitor;
+import net.lingala.zip4j.util.BitUtils;
 import net.lingala.zip4j.util.InternalZipConstants;
 import net.lingala.zip4j.util.RawIO;
 import net.lingala.zip4j.util.Zip4jUtil;
@@ -68,13 +69,20 @@ public class RenameFilesTask extends AbstractModifyFileTask<RenameFilesTask.Rena
               progressMonitor, taskParameters.zip4jConfig.getBufferSize());
         } else {
           String newFileName = getNewFileName(fileNameMapForThisEntry.getValue(), fileNameMapForThisEntry.getKey(), fileHeader.getFileName());
+          // Without an explicit charset, a new name is stored as utf-8 and the entry is flagged as such, like
+          // entries which are newly added to a zip file. The flag decides how the name is decoded when reading.
+          boolean setUtf8Flag = charset == null && !HeaderUtil.isUtf8FlagSet(fileHeader.getGeneralPurposeFlag());
           byte[] newFileNameBytes = HeaderUtil.getBytesFromString(newFileName, charset);
           int headersOffset = newFileNameBytes.length - fileHeader.getFileNameLength();
 
-          currentFileCopyPointer = copyEntryAndChangeFileName(newFileNameBytes, fileHeader, currentFileCopyPointer, lengthToCopy,
-              inputStream, outputStream, progressMonitor, taskParameters.zip4jConfig.getBufferSize());
+          // The flag is always set in the local file header, as it might be missing there even if the central
+          // directory has it
+          currentFileCopyPointer = copyEntryAndChangeFileName(newFileNameBytes, charset == null, fileHeader,
+              currentFileCopyPointer, lengthToCopy, inputStream, outputStream, progressMonitor,
+              taskParameters.zip4jConfig.getBufferSize());
 
-          updateHeadersInZipModel(sortedFileHeaders, fileHeader, newFileName, newFileNameBytes, headersOffset);
+          updateHeadersInZipModel(sortedFileHeaders, fileHeader, newFileName, newFileNameBytes, headersOffset,
+              setUtf8Flag);
         }
 
         verifyIfTaskIsCancelled();
@@ -98,12 +106,24 @@ public class RenameFilesTask extends AbstractModifyFileTask<RenameFilesTask.Rena
     return ProgressMonitor.Task.RENAME_FILE;
   }
 
-  private long copyEntryAndChangeFileName(byte[] newFileNameBytes, FileHeader fileHeader, long start, long totalLengthOfEntry,
-                                          RandomAccessFile inputStream, OutputStream outputStream,
-                                          ProgressMonitor progressMonitor, int bufferSize) throws IOException {
+  private long copyEntryAndChangeFileName(byte[] newFileNameBytes, boolean setUtf8Flag, FileHeader fileHeader, long start,
+                                          long totalLengthOfEntry, RandomAccessFile inputStream,
+                                          OutputStream outputStream, ProgressMonitor progressMonitor,
+                                          int bufferSize) throws IOException {
     long currentFileCopyPointer = start;
 
-    currentFileCopyPointer += copyFile(inputStream, outputStream, currentFileCopyPointer, 26, progressMonitor, bufferSize); // 26 is offset until file name length
+    if (setUtf8Flag) {
+      currentFileCopyPointer += copyFile(inputStream, outputStream, currentFileCopyPointer, 6, progressMonitor, bufferSize); // 6 is offset until general purpose flag
+      byte[] generalPurposeFlag = new byte[2];
+      inputStream.seek(currentFileCopyPointer);
+      inputStream.readFully(generalPurposeFlag);
+      generalPurposeFlag[1] = BitUtils.setBit(generalPurposeFlag[1], 3);
+      outputStream.write(generalPurposeFlag);
+      currentFileCopyPointer += 2;
+      currentFileCopyPointer += copyFile(inputStream, outputStream, currentFileCopyPointer, 18, progressMonitor, bufferSize); // 18 is remaining offset until file name length
+    } else {
+      currentFileCopyPointer += copyFile(inputStream, outputStream, currentFileCopyPointer, 26, progressMonitor, bufferSize); // 26 is offset until file name length
+    }
 
     rawIO.writeShortLittleEndian(outputStream, newFileNameBytes.length);
 
@@ -136,7 +156,8 @@ public class RenameFilesTask extends AbstractModifyFileTask<RenameFilesTask.Rena
   }
 
   private void updateHeadersInZipModel(List<FileHeader> sortedFileHeaders, FileHeader fileHeader, String newFileName,
-                                       byte[] newFileNameBytes, int headersOffset) throws ZipException {
+                                       byte[] newFileNameBytes, int headersOffset, boolean setUtf8Flag)
+      throws ZipException {
 
     FileHeader fileHeaderToBeChanged = HeaderUtil.getFileHeader(zipModel, fileHeader.getFileName());
 
@@ -148,6 +169,12 @@ public class RenameFilesTask extends AbstractModifyFileTask<RenameFilesTask.Rena
 
     fileHeaderToBeChanged.setFileName(newFileName);
     fileHeaderToBeChanged.setFileNameLength(newFileNameBytes.length);
+    if (setUtf8Flag) {
+      byte[] generalPurposeFlag = fileHeaderToBeChanged.getGeneralPurposeFlag().clone();
+      generalPurposeFlag[1] = BitUtils.setBit(generalPurposeFlag[1], 3);
+      fileHeaderToBeChanged.setGeneralPurposeFlag(generalPurposeFlag);
+      fileHeaderToBeChanged.setFileNameUTF8Encoded(true);
+    }
 
     updateOffsetsForAllSubsequentFileHeaders(sortedFileHeaders, zipModel, fileHeaderToBeChanged, headersOffset);
 
