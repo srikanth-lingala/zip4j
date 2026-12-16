@@ -112,6 +112,10 @@ public class HeaderUtil {
       return null;
     }
 
+    // An archive can hold more than one entry with the same name. Extraction writes them in central directory
+    // order, so the last of them is the one left on disk, and that is the one reported here.
+    FileHeader matchingFileHeader = null;
+
     for (FileHeader fileHeader : zipModel.getCentralDirectory().getFileHeaders()) {
       String fileNameForHdr = fileHeader.getFileName();
       if (!isStringNotNullAndNotEmpty(fileNameForHdr)) {
@@ -119,10 +123,10 @@ public class HeaderUtil {
       }
 
       if (fileName.equals(fileNameForHdr)) {
-        return fileHeader;
+        matchingFileHeader = fileHeader;
       }
     }
 
-    return null;
+    return matchingFileHeader;
   }
 }
