@@ -51,6 +51,41 @@ public class MiscZipFileIT extends AbstractIT {
   }
 
   @Test
+  public void testMergeSplitZipFilesWithEntriesStartingInLaterSplitFilesMergesSuccessfully() throws IOException {
+    File mergedZipFile = new File(temporaryFolder.getRoot().getPath() + InternalZipConstants.FILE_SEPARATOR
+        + "merged_zip_file.zip");
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      // the first file spans several split files, so that the remaining entries start in a later split file
+      List<File> filesToAdd = new ArrayList<>();
+      filesToAdd.add(TestUtils.getTestFileFromResources("file_PDF_1MB.pdf"));
+      filesToAdd.addAll(FILES_TO_ADD);
+      // store the files, so that the layout of the split files does not depend on the deflater
+      ZipParameters zipParameters = new ZipParameters();
+      zipParameters.setCompressionMethod(CompressionMethod.STORE);
+      zipFile.createSplitZipFile(filesToAdd, zipParameters, true, InternalZipConstants.MIN_SPLIT_LENGTH);
+      int numberOfLastSplitFile = zipFile.getSplitZipFiles().size() - 1;
+      // entries start in a split file in the middle and in the last split file
+      assertThat(zipFile.getFileHeaders()).anyMatch(fileHeader -> fileHeader.getDiskNumberStart() > 0
+          && fileHeader.getDiskNumberStart() < numberOfLastSplitFile);
+      assertThat(zipFile.getFileHeaders()).anyMatch(fileHeader -> fileHeader.getDiskNumberStart() == numberOfLastSplitFile);
+
+      zipFile.mergeSplitFiles(mergedZipFile);
+    }
+
+    try (java.util.zip.ZipFile jdkZipFile = new java.util.zip.ZipFile(mergedZipFile)) {
+      for (java.util.zip.ZipEntry zipEntry : Collections.list(jdkZipFile.entries())) {
+        try (InputStream inputStream = jdkZipFile.getInputStream(zipEntry)) {
+          byte[] buffer = new byte[4096];
+          while (inputStream.read(buffer) != -1) {
+            // read the complete entry, which verifies its crc
+          }
+        }
+      }
+    }
+    ZipFileVerifier.verifyZipFileByExtractingAllFiles(mergedZipFile, outputFolder, 4);
+  }
+
+  @Test
   public void testMergeSplitZipFilesWithAesEncryptionMergesSuccessfully() throws IOException {
     ZipParameters zipParameters = createZipParameters(EncryptionMethod.AES, AesKeyStrength.KEY_STRENGTH_256);
     try (ZipFile zipFile = new ZipFile(generatedZipFile, PASSWORD)) {

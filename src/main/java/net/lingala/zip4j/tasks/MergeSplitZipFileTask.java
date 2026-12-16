@@ -69,10 +69,13 @@ public class MergeSplitZipFileTask extends AsyncZipTask<MergeSplitZipFileTaskPar
             end = zipModel.getEndOfCentralDirectoryRecord().getOffsetOfStartOfCentralDirectory();
           }
 
+          // Offsets in the central directory are relative to the start of the split file that contains the entry. In
+          // the merged file, this split file starts after everything that was written so far. Only the offsets in the
+          // first split file include the split zip signature, which is not copied to the merged file.
+          updateFileHeaderOffsetsForIndex(zipModel.getCentralDirectory().getFileHeaders(), totalBytesWritten, i,
+              i == 0 ? splitSignatureOverhead : 0);
           copyFile(randomAccessFile, outputStream, start, end, progressMonitor, taskParameters.zip4jConfig.getBufferSize());
           totalBytesWritten += (end - start);
-          updateFileHeaderOffsetsForIndex(zipModel.getCentralDirectory().getFileHeaders(),
-              i == 0 ? 0 : totalBytesWritten, i, splitSignatureOverhead);
           verifyIfTaskIsCancelled();
         }
       }
