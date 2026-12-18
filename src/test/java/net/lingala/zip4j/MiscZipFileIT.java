@@ -344,6 +344,35 @@ public class MiscZipFileIT extends AbstractIT {
   }
 
   @Test
+  public void testSetCommentWithEmptyStringDoesNotLeaveOldCommentBytesInFile() throws IOException {
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      zipFile.addFiles(FILES_TO_ADD);
+
+      zipFile.setComment("SOME_COMMENT");
+    }
+    long sizeWithComment = generatedZipFile.length();
+
+    try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
+      zipFile.setComment("");
+    }
+
+    //A zip file with an empty comment ends with the end of central directory record. When the
+    //comment gets removed, the file has to shrink and no bytes of the old comment may remain
+    //after the end of central directory record
+    assertThat(generatedZipFile.length()).isLessThan(sizeWithComment);
+    try (RandomAccessFile randomAccessFile = new RandomAccessFile(generatedZipFile, "r")) {
+      byte[] lastBytes = new byte[InternalZipConstants.ENDHDR];
+      randomAccessFile.seek(randomAccessFile.length() - lastBytes.length);
+      randomAccessFile.readFully(lastBytes);
+      int endOfCentralDirectorySignature = (lastBytes[0] & 0xff) | ((lastBytes[1] & 0xff) << 8)
+          | ((lastBytes[2] & 0xff) << 16) | (lastBytes[3] << 24);
+      int commentLength = (lastBytes[20] & 0xff) | ((lastBytes[21] & 0xff) << 8);
+      assertThat(endOfCentralDirectorySignature).isEqualTo(0x06054b50);
+      assertThat(commentLength).isZero();
+    }
+  }
+
+  @Test
   public void testGetInputStreamWithoutEncryptionReturnsSuccessfully() throws IOException {
     try (ZipFile zipFile = new ZipFile(generatedZipFile)) {
       zipFile.addFiles(FILES_TO_ADD);

@@ -46,4 +46,18 @@ public class SplitOutputStreamTest {
       assertThat(outputStream.checkBufferSizeAndStartNextSplitFile(Integer.MAX_VALUE)).isFalse();
     }
   }
+
+  @Test
+  public void testTruncateRemovesBytesOfOverwrittenDataAfterSeekingBackwards() throws IOException {
+    File zipFile = new File(temporaryFolder.getRoot(), "test.zip");
+    try (SplitOutputStream outputStream = new SplitOutputStream(zipFile)) {
+      outputStream.write(new byte[100]);
+      outputStream.seek(10);
+      outputStream.write(new byte[20]);
+      outputStream.truncate();
+
+      assertThat(zipFile.length()).isEqualTo(30);
+      assertThat(outputStream.getFilePointer()).isEqualTo(30);
+    }
+  }
 }

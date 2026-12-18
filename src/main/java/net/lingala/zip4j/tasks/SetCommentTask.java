@@ -39,6 +39,10 @@ public class SetCommentTask extends AsyncZipTask<SetCommentTaskTaskParameters> {
 
       HeaderWriter headerWriter = new HeaderWriter();
       headerWriter.finalizeZipFileWithoutValidations(zipModel, outputStream, taskParameters.zip4jConfig.getCharset());
+
+      //When the rewritten tail of the zip file is shorter than the previous one, for example when
+      //an existing comment is removed, bytes of the previous tail would remain at the end of the file
+      outputStream.truncate();
     }
   }
 
