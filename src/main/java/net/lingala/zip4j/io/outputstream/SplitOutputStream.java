@@ -192,6 +192,18 @@ public class SplitOutputStream extends OutputStream implements OutputStreamWithS
     return raf.skipBytes(n);
   }
 
+  /**
+   * Cuts the underlying file off at the current file pointer position. Any bytes written to the
+   * file before a seek backwards and overwritten afterwards with fewer bytes will remain in the
+   * file otherwise. This is the case when the tail of an existing zip file gets rewritten in
+   * place, for example when updating the comment of a zip file.
+   *
+   * @throws IOException if an I/O error occurs
+   */
+  public void truncate() throws IOException {
+    raf.setLength(raf.getFilePointer());
+  }
+
   public void close() throws IOException {
     raf.close();
   }
