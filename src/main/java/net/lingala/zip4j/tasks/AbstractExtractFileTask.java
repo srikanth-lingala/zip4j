@@ -16,6 +16,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
@@ -81,6 +82,11 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
     assertCanonicalPathsAreSame(outputFile, outputPath, fileHeader);
 
     verifyNextEntry(zipInputStream, fileHeader);
+
+    if (!fileHeader.isDirectory() && Files.isDirectory(outputFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+      throw new ZipException("Cannot extract entry to a path that is an existing directory: "
+          + fileHeader.getFileName());
+    }
 
     if (fileHeader.isDirectory()) {
       if (!outputFile.exists()) {
