@@ -775,6 +775,22 @@ public class ExtractZipFileIT extends AbstractIT {
     zipFile.extractFile("sample.pdf", outputFolder.getPath());
   }
 
+  @Test
+  public void testExtractAllDoesNotDeleteTheOutputDirectoryForAnEntryNamedDot() throws IOException {
+    ZipParameters zipParameters = new ZipParameters();
+    zipParameters.setFileNameInZip(".");
+    ZipFile zipFile = new ZipFile(generatedZipFile);
+    zipFile.addFile(getTestFileFromResources("sample_text1.txt"), zipParameters);
+
+    try {
+      zipFile.extractAll(outputFolder.getPath());
+      fail("Expected extraction of an entry named . to fail");
+    } catch (ZipException e) {
+      assertThat(outputFolder).isDirectory();
+      assertThat(e.getMessage()).isEqualTo("Cannot extract entry to a path that is an existing directory: .");
+    }
+  }
+
   private void addFileToZip(ZipFile zipFile, String fileName, EncryptionMethod encryptionMethod, String password) throws ZipException {
     ZipParameters zipParameters = new ZipParameters();
     zipParameters.setEncryptFiles(encryptionMethod != null);
