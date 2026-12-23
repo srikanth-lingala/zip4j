@@ -51,6 +51,7 @@ public class ExtractFileTask extends AbstractExtractFileTask<ExtractFileTaskPara
       if (splitInputStream != null) {
         splitInputStream.close();
       }
+      applyDirectoryAttributes();
     }
   }
 

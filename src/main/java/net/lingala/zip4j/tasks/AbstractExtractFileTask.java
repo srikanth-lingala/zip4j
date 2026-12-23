@@ -18,7 +18,10 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 
 import static net.lingala.zip4j.util.InternalZipConstants.FILE_SEPARATOR;
@@ -30,6 +33,8 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
 
   private final ZipModel zipModel;
   private final UnzipParameters unzipParameters;
+  // Reverse order, so that a directory comes after everything below it
+  private final Map<File, FileHeader> extractedDirectories = new TreeMap<>(Collections.reverseOrder());
 
   public AbstractExtractFileTask(ZipModel zipModel, UnzipParameters unzipParameters,
                                  AsyncTaskParameters asyncTaskParameters) {
@@ -88,6 +93,7 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
           throw new ZipException("Could not create directory: " + outputFile);
         }
       }
+      extractedDirectories.put(outputFile.getCanonicalFile(), fileHeader);
     } else if (isSymbolicLink) {
       createSymLink(zipInputStream, fileHeader, outputFile, progressMonitor, outputPath);
     } else {
@@ -99,8 +105,19 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
       unzipFile(zipInputStream, outputFile, progressMonitor, readBuff);
     }
 
-    if (!isSymbolicLink) {
+    if (!isSymbolicLink && !fileHeader.isDirectory()) {
       UnzipUtil.applyFileAttributes(fileHeader, outputFile);
+    }
+  }
+
+  // Has to be called after all entries are extracted. A read-only directory cannot be extracted into, and extracting
+  // into a directory changes its last modified time.
+  protected void applyDirectoryAttributes() {
+    for (Map.Entry<File, FileHeader> entry : extractedDirectories.entrySet()) {
+      // A later symlink entry can replace an empty directory. Do not change the target of that link.
+      if (!Files.isSymbolicLink(entry.getKey().toPath())) {
+        UnzipUtil.applyFileAttributes(entry.getValue(), entry.getKey());
+      }
     }
   }
 
