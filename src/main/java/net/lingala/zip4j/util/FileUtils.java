@@ -392,7 +392,13 @@ public class FileUtils {
    */
   public static File[] getAllSortedNumberedSplitFiles(File firstNumberedFile) {
     final String zipFileNameWithoutExtension = FileUtils.getFileNameWithoutExtension(firstNumberedFile.getName());
-    File[] allSplitFiles = firstNumberedFile.getParentFile().listFiles(new FilenameFilter() {
+    File parentFolder = firstNumberedFile.getParentFile();
+    if (parentFolder == null) {
+      // A bare file name such as "archive.zip.001" is relative to the working directory
+      parentFolder = firstNumberedFile.getAbsoluteFile().getParentFile();
+    }
+
+    File[] allSplitFiles = parentFolder.listFiles(new FilenameFilter() {
       @Override
       public boolean accept(File dir, String name) {
         return name.startsWith(zipFileNameWithoutExtension + ".");

@@ -106,6 +106,25 @@ public class FileUtilsIT extends AbstractIT {
   }
 
   @Test
+  public void testGetAllSortedNumberedSplitFilesWithoutParentDirectory() throws IOException {
+    // Only a file in the working directory can be named without a parent, so the temporary folder cannot be used
+    String zipName = "relative_split_" + System.nanoTime() + ".zip";
+    File file001 = new File(zipName + ".001");
+    File file002 = new File(zipName + ".002");
+
+    try {
+      assertThat(file001.createNewFile()).isTrue();
+      assertThat(file002.createNewFile()).isTrue();
+
+      assertThat(FileUtils.getAllSortedNumberedSplitFiles(file001))
+          .containsExactly(file001.getAbsoluteFile(), file002.getAbsoluteFile());
+    } finally {
+      file001.delete();
+      file002.delete();
+    }
+  }
+
+  @Test
   public void testIsSymbolicLinkReturnsFalseWhenNotALink() throws IOException {
     File targetFile = temporaryFolder.newFile("target.file");
     assertThat(FileUtils.isSymbolicLink(targetFile)).isFalse();
