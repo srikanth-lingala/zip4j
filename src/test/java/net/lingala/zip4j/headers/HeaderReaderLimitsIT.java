@@ -1,6 +1,7 @@
 package net.lingala.zip4j.headers;
 
 import net.lingala.zip4j.AbstractIT;
+import net.lingala.zip4j.ZipFile;
 import net.lingala.zip4j.exception.ZipException;
 import net.lingala.zip4j.io.inputstream.ZipInputStream;
 import net.lingala.zip4j.io.outputstream.SplitOutputStream;
@@ -22,6 +23,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -430,6 +433,187 @@ public class HeaderReaderLimitsIT extends AbstractIT {
     Files.write(secondPart.toPath(), Arrays.copyOfRange(bytes, partLength, bytes.length));
 
     assertThat(new net.lingala.zip4j.ZipFile(firstPart).getFileHeaders()).hasSize(entryCount);
+  }
+
+  // -----------------------------------------------------------------------
+  // Truncated Zip64 extra fields must fail with ZipException, not AIOOBE
+  // -----------------------------------------------------------------------
+
+  @Test
+  public void truncatedZip64DiskStartNumberThrowsZipException() throws IOException {
+    for (int remaining = 1; remaining <= 3; remaining++) {
+      // Disk start number only, at counter = 0
+      assertCentralDirectoryZipException(0x08, new byte[remaining],
+          "disk-start-alone-" + remaining, "disk start number");
+      // Disk start number preceded by a complete 8-byte uncompressed size, at counter = 8
+      byte[] prefixed = new byte[8 + remaining];
+      assertCentralDirectoryZipException(0x09, prefixed,
+          "disk-start-after-uncompressed-" + remaining, "disk start number");
+    }
+  }
+
+  @Test
+  public void truncatedZip64SizeAndOffsetFieldsThrowZipException() throws IOException {
+    for (int remaining = 1; remaining <= 7; remaining++) {
+      assertCentralDirectoryZipException(0x01, new byte[remaining],
+          "uncompressed-size-alone-" + remaining, "uncompressed size");
+      assertCentralDirectoryZipException(0x02, new byte[remaining],
+          "compressed-size-alone-" + remaining, "compressed size");
+      assertCentralDirectoryZipException(0x04, new byte[remaining],
+          "local-header-offset-alone-" + remaining, "offset of local file header");
+
+      byte[] afterUncompressed = new byte[8 + remaining];
+      assertCentralDirectoryZipException(0x03, afterUncompressed,
+          "compressed-size-after-uncompressed-" + remaining, "compressed size");
+
+      byte[] afterSizes = new byte[16 + remaining];
+      assertCentralDirectoryZipException(0x07, afterSizes,
+          "local-header-offset-after-sizes-" + remaining, "offset of local file header");
+    }
+  }
+
+  @Test
+  public void truncatedZip64LocalFileHeaderFieldsThrowZipException() throws IOException {
+    for (int remaining = 1; remaining <= 7; remaining++) {
+      assertLocalHeaderZipException(0x01, new byte[remaining],
+          "local-uncompressed-size-alone-" + remaining, "uncompressed size");
+      assertLocalHeaderZipException(0x02, new byte[remaining],
+          "local-compressed-size-alone-" + remaining, "compressed size");
+
+      byte[] afterUncompressed = new byte[8 + remaining];
+      assertLocalHeaderZipException(0x03, afterUncompressed,
+          "local-compressed-size-after-uncompressed-" + remaining, "compressed size");
+    }
+  }
+
+  @Test
+  public void completeOrOmittedZip64TrailingFieldsAreStillAccepted() throws IOException {
+    // All three 8-byte size and offset fields complete
+    byte[] allSizesZip = buildZipWithZip64Field(0x07, new byte[24]);
+    File allSizesFile = temporaryFolder.newFile("complete-size-and-offset-fields.zip");
+    Files.write(allSizesFile.toPath(), allSizesZip);
+    assertThat(new ZipFile(allSizesFile).getFileHeaders()).hasSize(1);
+
+    // 4-byte disk start number followed by nothing else
+    byte[] diskStartZip = buildZipWithZip64Field(0x08, new byte[4]);
+    File diskStartFile = temporaryFolder.newFile("complete-disk-start.zip");
+    Files.write(diskStartFile.toPath(), diskStartZip);
+    assertThat(new ZipFile(diskStartFile).getFileHeaders()).hasSize(1);
+
+    // Uncompressed size present, disk start number omitted (zero bytes remaining for it)
+    ByteBuffer uncompOnly = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(0L);
+    byte[] uncompOnlyZip = buildZipWithZip64Field(0x09, uncompOnly.array());
+    File uncompOnlyFile = temporaryFolder.newFile("omitted-trailing-fields.zip");
+    Files.write(uncompOnlyFile.toPath(), uncompOnlyZip);
+    assertThat(new ZipFile(uncompOnlyFile).getFileHeaders()).hasSize(1);
+
+    // Complete 16-byte local file header fields
+    byte[] localHeader = buildLocalHeaderWithZip64Field(0x03, new byte[16]);
+    LocalFileHeader parsed = headerReader.readLocalFileHeader(
+        new ByteArrayInputStream(localHeader), InternalZipConstants.CHARSET_UTF_8);
+    assertThat(parsed.getCompressedSize()).isZero();
+    assertThat(parsed.getUncompressedSize()).isZero();
+  }
+
+  private void assertCentralDirectoryZipException(int zip64Mask, byte[] extraPayload, String fileName,
+                                                  String expectedMessage) throws IOException {
+    byte[] zip = buildZipWithZip64Field(zip64Mask, extraPayload);
+    File zipFile = temporaryFolder.newFile(fileName + ".zip");
+    Files.write(zipFile.toPath(), zip);
+
+    try {
+      new ZipFile(zipFile).getFileHeaders();
+      fail("Expected ZipException for incomplete ZIP64 extra field: " + fileName);
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains(expectedMessage);
+    }
+  }
+
+  private void assertLocalHeaderZipException(int zip64Mask, byte[] extraPayload, String fileName,
+                                             String expectedMessage) throws IOException {
+    byte[] localHeader = buildLocalHeaderWithZip64Field(zip64Mask, extraPayload);
+
+    try {
+      headerReader.readLocalFileHeader(new ByteArrayInputStream(localHeader), InternalZipConstants.CHARSET_UTF_8);
+      fail("Expected ZipException for incomplete local file header ZIP64 extra field: " + fileName);
+    } catch (ZipException e) {
+      assertThat(e.getMessage()).contains(expectedMessage);
+    }
+  }
+
+  /**
+   * Build a minimal 1-entry zip whose central directory entry has a ZIP64 extra
+   * field with the given sentinel fields set to 0xFFFF/0xFFFFFFFF and the given
+   * raw payload bytes. Bit 0 = uncompressed size, bit 1 = compressed size,
+   * bit 2 = local header offset, bit 3 = disk number start.
+   */
+  private byte[] buildZipWithZip64Field(int zip64Mask, byte[] extraPayload) {
+    ByteBuffer b = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
+    b.putInt(0x04034b50) // local file header signature
+        .putShort((short) 45) // version needed
+        .putShort((short) 0) // general purpose flag
+        .putShort((short) 0) // compression method
+        .putInt(0) // last mod time and date
+        .putInt(0) // crc-32
+        .putInt(0) // compressed size
+        .putInt(0) // uncompressed size
+        .putShort((short) 1) // file name length
+        .putShort((short) 0) // extra field length
+        .put((byte) 'a');
+
+    int cdStart = b.position();
+    b.putInt(0x02014b50) // central directory signature
+        .putShort((short) 45) // version made by
+        .putShort((short) 45) // version needed
+        .putShort((short) 0) // general purpose flag
+        .putShort((short) 0) // compression method
+        .putInt(0) // last mod time and date
+        .putInt(0) // crc-32
+        .putInt((zip64Mask & 0x02) != 0 ? (int) ZIP_64_SIZE_LIMIT : 0) // compressed size
+        .putInt((zip64Mask & 0x01) != 0 ? (int) ZIP_64_SIZE_LIMIT : 0) // uncompressed size
+        .putShort((short) 1) // file name length
+        .putShort((short) (4 + extraPayload.length)) // extra field length
+        .putShort((short) 0) // file comment length
+        .putShort((short) ((zip64Mask & 0x08) != 0 ? 0xffff : 0)) // disk number start
+        .putShort((short) 0) // internal file attributes
+        .putInt(0) // external file attributes
+        .putInt((zip64Mask & 0x04) != 0 ? (int) ZIP_64_SIZE_LIMIT : 0) // offset of local header
+        .put((byte) 'a');
+    b.putShort((short) 0x0001).putShort((short) extraPayload.length).put(extraPayload);
+    int cdSize = b.position() - cdStart;
+
+    b.putInt(0x06054b50) // end of central directory signature
+        .putShort((short) 0).putShort((short) 0)
+        .putShort((short) 1).putShort((short) 1)
+        .putInt(cdSize).putInt(cdStart).putShort((short) 0);
+    byte[] result = new byte[b.position()];
+    b.flip();
+    b.get(result);
+    return result;
+  }
+
+  /**
+   * Build a minimal local file header with a ZIP64 extra field and the given
+   * raw payload bytes. Bit 0 = uncompressed size, bit 1 = compressed size.
+   */
+  private byte[] buildLocalHeaderWithZip64Field(int zip64Mask, byte[] extraPayload) {
+    ByteBuffer b = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
+    b.putInt(0x04034b50) // local file header signature
+        .putShort((short) 45) // version needed
+        .putShort((short) 0) // general purpose flag
+        .putShort((short) 0) // compression method
+        .putInt(0) // last mod time and date
+        .putInt(0) // crc-32
+        .putInt((zip64Mask & 0x02) != 0 ? (int) ZIP_64_SIZE_LIMIT : 0) // compressed size
+        .putInt((zip64Mask & 0x01) != 0 ? (int) ZIP_64_SIZE_LIMIT : 0) // uncompressed size
+        .putShort((short) 1) // file name length
+        .putShort((short) (4 + extraPayload.length)) // extra field length
+        .put((byte) 'a');
+    b.putShort((short) 0x0001).putShort((short) extraPayload.length).put(extraPayload);
+    byte[] result = new byte[b.position()];
+    b.flip();
+    b.get(result);
+    return result;
   }
 
   // -----------------------------------------------------------------------

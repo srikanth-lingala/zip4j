@@ -542,7 +542,7 @@ public class HeaderReader {
     return zip64EndOfCentralDirectoryRecord;
   }
 
-  private void readZip64ExtendedInfo(FileHeader fileHeader, RawIO rawIO)  {
+  private void readZip64ExtendedInfo(FileHeader fileHeader, RawIO rawIO) throws ZipException {
     if (fileHeader.getExtraDataRecords() == null || fileHeader.getExtraDataRecords().size() <= 0) {
       return;
     }
@@ -603,7 +603,7 @@ public class HeaderReader {
 
   private Zip64ExtendedInfo readZip64ExtendedInfo(List<ExtraDataRecord> extraDataRecords, RawIO rawIO,
                                                   long uncompressedSize, long compressedSize, long offsetLocalHeader,
-                                                  int diskNumberStart) {
+                                                  int diskNumberStart) throws ZipException {
 
     for (ExtraDataRecord extraDataRecord : extraDataRecords) {
       if (extraDataRecord == null) {
@@ -621,21 +621,25 @@ public class HeaderReader {
 
         int counter = 0;
         if (counter < extraDataRecord.getSizeOfData() && uncompressedSize == ZIP_64_SIZE_LIMIT) {
+          requireRemainingZip64Bytes(extraDataRecord, counter, 8, "uncompressed size");
           zip64ExtendedInfo.setUncompressedSize(rawIO.readLongLittleEndian(extraData, counter));
           counter += 8;
         }
 
         if (counter < extraDataRecord.getSizeOfData() && compressedSize == ZIP_64_SIZE_LIMIT) {
+          requireRemainingZip64Bytes(extraDataRecord, counter, 8, "compressed size");
           zip64ExtendedInfo.setCompressedSize(rawIO.readLongLittleEndian(extraData, counter));
           counter += 8;
         }
 
         if (counter < extraDataRecord.getSizeOfData() && offsetLocalHeader == ZIP_64_SIZE_LIMIT) {
+          requireRemainingZip64Bytes(extraDataRecord, counter, 8, "offset of local file header");
           zip64ExtendedInfo.setOffsetLocalHeader(rawIO.readLongLittleEndian(extraData, counter));
           counter += 8;
         }
 
         if (counter < extraDataRecord.getSizeOfData() && diskNumberStart == ZIP_64_NUMBER_OF_ENTRIES_LIMIT) {
+          requireRemainingZip64Bytes(extraDataRecord, counter, 4, "disk start number");
           zip64ExtendedInfo.setDiskNumberStart(rawIO.readIntLittleEndian(extraData, counter));
         }
 
@@ -643,6 +647,13 @@ public class HeaderReader {
       }
     }
     return null;
+  }
+
+  private static void requireRemainingZip64Bytes(ExtraDataRecord extraDataRecord, int counter, int required,
+                                                  String field) throws ZipException {
+    if (extraDataRecord.getSizeOfData() - counter < required) {
+      throw new ZipException("Invalid zip64 extended information: " + field + " is incomplete");
+    }
   }
 
   private void setFilePointerToReadZip64EndCentralDirLoc(RandomAccessFile zip4jRaf,
