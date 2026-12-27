@@ -147,6 +147,24 @@ public class ZipFileZip64IT extends AbstractIT {
     testZip64WhenAddingMultipleFiles(false);
   }
 
+  @Test
+  public void testZip64WhenAddingLargeStreamWithStoreCompression() throws IOException {
+    long entrySize = InternalZipConstants.ZIP_64_SIZE_LIMIT + 1;
+
+    ZipParameters zipParameters = new ZipParameters();
+    zipParameters.setCompressionMethod(CompressionMethod.STORE);
+    zipParameters.setFileNameInZip("FILE_0");
+
+    ZipFile zipFile = new ZipFile(generatedZipFile);
+    try (InputStream inputStream = new RandomInputStream(entrySize)) {
+      zipFile.addStream(inputStream, zipParameters);
+    }
+
+    ZipFileVerifier.verifyZipFileByExtractingAllFiles(generatedZipFile, null, outputFolder, 1, false);
+    assertThat(new ZipFile(generatedZipFile).getFileHeader("FILE_0").getUncompressedSize()).isEqualTo(entrySize);
+    verifyZip64HeadersPresent();
+  }
+
   private void testZip64WhenAddingMultipleFiles(boolean reinitializeZipFile) throws IOException {
     File testFileToAdd = TestUtils.generateFileOfSize(temporaryFolder, 1073741824); // 1 GB
     ZipParameters zipParameters = new ZipParameters();

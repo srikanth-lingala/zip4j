@@ -17,6 +17,7 @@ import net.lingala.zip4j.util.Zip4jUtil;
 import java.io.IOException;
 import java.io.InputStream;
 
+import static net.lingala.zip4j.util.InternalZipConstants.ZIP_64_SIZE_LIMIT;
 import static net.lingala.zip4j.util.Zip4jUtil.getCompressionMethod;
 
 public class AddStreamToZipTask extends AbstractAddFileToZipTask<AddStreamToZipTaskParameters> {
@@ -68,10 +69,16 @@ public class AddStreamToZipTask extends AbstractAddFileToZipTask<AddStreamToZipT
 
       FileHeader fileHeader = zipOutputStream.closeEntry();
 
-      if (CompressionMethod.STORE.equals(getCompressionMethod(fileHeader))) {
+      // Size of the stream is not known when local file header is written, so there is no zip64 record in it to update.
+      // Sizes of large entries are then only in the central directory, just like for streams which are not stored.
+      if (CompressionMethod.STORE.equals(getCompressionMethod(fileHeader)) && !isZip64Entry(fileHeader)) {
         updateLocalFileHeader(fileHeader, splitOutputStream);
       }
     }
+  }
+
+  private boolean isZip64Entry(FileHeader fileHeader) {
+    return fileHeader.getUncompressedSize() >= ZIP_64_SIZE_LIMIT || fileHeader.getCompressedSize() >= ZIP_64_SIZE_LIMIT;
   }
 
   @Override
