@@ -38,7 +38,7 @@ public class ZipStandardSplitFileInputStream extends SplitFileInputStream {
       return -1;
     }
 
-    return singleByteArray[0];
+    return singleByteArray[0] & 0xff;
   }
 
   @Override
@@ -55,7 +55,7 @@ public class ZipStandardSplitFileInputStream extends SplitFileInputStream {
       currentSplitFileCounter++;
 
       if (readLen < 0) readLen = 0;
-      int newlyRead = randomAccessFile.read(b, readLen, len - readLen);
+      int newlyRead = randomAccessFile.read(b, off + readLen, len - readLen);
       if (newlyRead > 0) readLen += newlyRead;
     }
 
