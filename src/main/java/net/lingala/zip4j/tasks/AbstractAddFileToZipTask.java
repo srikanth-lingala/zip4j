@@ -275,8 +275,9 @@ public abstract class AbstractAddFileToZipTask<T> extends AsyncZipTask<T> {
   void removeFile(FileHeader fileHeader, ProgressMonitor progressMonitor, Zip4jConfig zip4jConfig) throws ZipException {
     AsyncTaskParameters asyncTaskParameters = new AsyncTaskParameters(null, false, progressMonitor);
     RemoveFilesFromZipTask removeFilesFromZipTask = new RemoveFilesFromZipTask(zipModel, headerWriter, asyncTaskParameters);
+    // Only the entry itself is going to be replaced. If it is a directory, the entries in it have to be kept
     RemoveFilesFromZipTaskParameters parameters = new RemoveFilesFromZipTaskParameters(
-        Collections.singletonList(fileHeader.getFileName()), zip4jConfig);
+        Collections.singletonList(fileHeader.getFileName()), false, zip4jConfig);
     removeFilesFromZipTask.execute(parameters);
   }
 
