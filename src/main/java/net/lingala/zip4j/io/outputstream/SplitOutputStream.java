@@ -74,25 +74,23 @@ public class SplitOutputStream extends OutputStream implements OutputStreamWithS
       return;
     }
 
-    if (bytesWrittenForThisPart >= splitLength) {
+    // Headers are not spread over two split files
+    if (bytesWrittenForThisPart + len > splitLength && isHeaderData(b, off, len)) {
       startNextSplitFile();
-      raf.write(b, off, len);
-      bytesWrittenForThisPart = len;
-    } else if (bytesWrittenForThisPart + len > splitLength) {
-      if (isHeaderData(b)) {
+      bytesWrittenForThisPart = 0;
+    }
+
+    while (len > 0) {
+      if (bytesWrittenForThisPart >= splitLength) {
         startNextSplitFile();
-        raf.write(b, off, len);
-        bytesWrittenForThisPart = len;
-      } else {
-        raf.write(b, off, (int) (splitLength - bytesWrittenForThisPart));
-        startNextSplitFile();
-        raf.write(b, off + (int) (splitLength - bytesWrittenForThisPart),
-            (int) (len - (splitLength - bytesWrittenForThisPart)));
-        bytesWrittenForThisPart = len - (splitLength - bytesWrittenForThisPart);
+        bytesWrittenForThisPart = 0;
       }
-    } else {
-      raf.write(b, off, len);
-      bytesWrittenForThisPart += len;
+
+      int bytesToWrite = (int) Math.min(len, splitLength - bytesWrittenForThisPart);
+      raf.write(b, off, bytesToWrite);
+      bytesWrittenForThisPart += bytesToWrite;
+      off += bytesToWrite;
+      len -= bytesToWrite;
     }
   }
 
@@ -125,8 +123,12 @@ public class SplitOutputStream extends OutputStream implements OutputStreamWithS
     currSplitFileCounter++;
   }
 
-  private boolean isHeaderData(byte[] buff) {
-    int signature = rawIO.readIntLittleEndian(buff);
+  private boolean isHeaderData(byte[] buff, int off, int len) {
+    if (len < 4) {
+      return false;
+    }
+
+    int signature = rawIO.readIntLittleEndian(buff, off);
     for (HeaderSignature headerSignature : HeaderSignature.values()) {
       //Ignore split signature
       if (headerSignature != HeaderSignature.SPLIT_ZIP &&
