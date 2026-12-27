@@ -11,11 +11,11 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
-import java.security.SecureRandom;
 
 abstract class AbstractModifyFileTask<T> extends AsyncZipTask<T> {
 
@@ -23,15 +23,19 @@ abstract class AbstractModifyFileTask<T> extends AsyncZipTask<T> {
     super(asyncTaskParameters);
   }
 
-  File getTemporaryFile(String zipPathWithName) {
-    SecureRandom random = new SecureRandom();
-    File tmpFile = new File(zipPathWithName + random.nextInt(10000));
+  // The file is created here, with an exclusive create, instead of only picking a name for the caller to open.
+  // A name that is only checked with exists() is a symlink the moment someone else can write to the directory of
+  // the archive: the subsequent open follows it and writes the archive through it. Files.createTempFile also keeps
+  // the copy of the archive readable only by its owner while it is being written.
+  File getTemporaryFile(String zipPathWithName) throws ZipException {
+    File zipFile = new File(zipPathWithName);
+    File parentFile = zipFile.getAbsoluteFile().getParentFile();
 
-    while (tmpFile.exists()) {
-      tmpFile = new File(zipPathWithName + random.nextInt(10000));
+    try {
+      return Files.createTempFile(parentFile.toPath(), zipFile.getName(), ".tmp").toFile();
+    } catch (IOException e) {
+      throw new ZipException("Could not create a temporary file in " + parentFile, e);
     }
-
-    return tmpFile;
   }
 
   void updateOffsetsForAllSubsequentFileHeaders(List<FileHeader> sortedFileHeaders, ZipModel zipModel,
