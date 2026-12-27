@@ -10,13 +10,16 @@ import net.lingala.zip4j.model.enums.AesKeyStrength;
 import net.lingala.zip4j.model.enums.AesVersion;
 import net.lingala.zip4j.model.enums.CompressionMethod;
 import net.lingala.zip4j.model.enums.EncryptionMethod;
+import net.lingala.zip4j.testutils.ControlledReadInputStream;
 import net.lingala.zip4j.testutils.TestUtils;
 import net.lingala.zip4j.util.InternalZipConstants;
+import net.lingala.zip4j.util.Zip4jUtil;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.ExpectedException;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -76,6 +79,34 @@ public class ZipInputStreamIT extends AbstractIT {
   public void testExtractStoreWithAesEncryption256() throws IOException {
     File createdZipFile = createZipFile(CompressionMethod.STORE, true, EncryptionMethod.AES, AesKeyStrength.KEY_STRENGTH_256, PASSWORD);
     extractZipFileWithInputStreams(createdZipFile, PASSWORD);
+  }
+
+  @Test
+  public void testExtractWithEncryptionWhenStreamReturnsFewBytesAtOnce() throws IOException {
+    for (EncryptionMethod encryptionMethod : new EncryptionMethod[] {EncryptionMethod.AES, EncryptionMethod.ZIP_STANDARD}) {
+      byte[] content = "content".getBytes(InternalZipConstants.CHARSET_UTF_8);
+      ZipParameters zipParameters = new ZipParameters();
+      zipParameters.setFileNameInZip("a.txt");
+      zipParameters.setEncryptFiles(true);
+      zipParameters.setEncryptionMethod(encryptionMethod);
+
+      ByteArrayOutputStream zip = new ByteArrayOutputStream();
+      try (net.lingala.zip4j.io.outputstream.ZipOutputStream zipOutputStream =
+               new net.lingala.zip4j.io.outputstream.ZipOutputStream(zip, PASSWORD)) {
+        zipOutputStream.putNextEntry(zipParameters);
+        zipOutputStream.write(content);
+        zipOutputStream.closeEntry();
+      }
+
+      InputStream inputStream = new ControlledReadInputStream(new ByteArrayInputStream(zip.toByteArray()), 3);
+      try (ZipInputStream zipInputStream = new ZipInputStream(inputStream, PASSWORD)) {
+        assertThat(zipInputStream.getNextEntry().getFileName()).isEqualTo("a.txt");
+        byte[] actual = new byte[content.length];
+        assertThat(Zip4jUtil.readFully(zipInputStream, actual, 0, actual.length)).isEqualTo(content.length);
+        assertThat(actual).isEqualTo(content);
+        assertThat(zipInputStream.read()).isEqualTo(-1);
+      }
+    }
   }
 
   @Test

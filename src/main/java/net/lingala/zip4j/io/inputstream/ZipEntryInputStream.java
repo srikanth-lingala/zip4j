@@ -24,7 +24,7 @@ class ZipEntryInputStream extends InputStream {
       return -1;
     }
 
-    return singleByteArray[0];
+    return singleByteArray[0] & 0xff;
   }
 
   @Override
@@ -79,7 +79,7 @@ class ZipEntryInputStream extends InputStream {
     int retryAttempt = 0;
 
     while (readLength < b.length && loopReadLength != -1 && retryAttempt < MAX_RAW_READ_FULLY_RETRY_ATTEMPTS) {
-      loopReadLength += inputStream.read(b, readLength, remainingLength);
+      loopReadLength = inputStream.read(b, readLength, remainingLength);
 
       if (loopReadLength > 0) {
         readLength += loopReadLength;
