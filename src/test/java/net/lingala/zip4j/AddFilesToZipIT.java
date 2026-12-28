@@ -23,6 +23,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.ExpectedException;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -696,6 +697,43 @@ public class AddFilesToZipIT extends AbstractIT {
     zipFile.addFile(fileToAdd, parameters);
 
     ZipFileVerifier.verifyZipFileByExtractingAllFiles(generatedZipFile, outputFolder, 13);
+  }
+
+  @Test
+  public void testAddFolderKeepsOtherEntriesOfAnExistingFolder() throws IOException {
+    File firstFolder = temporaryFolder.newFolder("first", "folder", "sub");
+    Files.write(firstFolder.toPath().resolve("old.txt"), "old".getBytes(StandardCharsets.UTF_8));
+    Files.write(firstFolder.getParentFile().toPath().resolve("both.txt"), "before".getBytes(StandardCharsets.UTF_8));
+    File secondFolder = temporaryFolder.newFolder("second", "folder", "sub");
+    Files.write(secondFolder.toPath().resolve("new.txt"), "new".getBytes(StandardCharsets.UTF_8));
+    Files.write(secondFolder.getParentFile().toPath().resolve("both.txt"), "after".getBytes(StandardCharsets.UTF_8));
+    ZipFile zipFile = new ZipFile(generatedZipFile);
+
+    zipFile.addFolder(firstFolder.getParentFile());
+    zipFile.addFolder(secondFolder.getParentFile());
+
+    assertThat(getFileHeaders(generatedZipFile)).extracting(FileHeader::getFileName).containsExactlyInAnyOrder(
+        "folder/", "folder/both.txt", "folder/sub/", "folder/sub/old.txt", "folder/sub/new.txt");
+    zipFile.extractAll(outputFolder.getPath());
+    Path extractedFolder = outputFolder.toPath().resolve("folder");
+    assertThat(extractedFolder.resolve("sub/old.txt")).hasContent("old");
+    assertThat(extractedFolder.resolve("sub/new.txt")).hasContent("new");
+    assertThat(extractedFolder.resolve("both.txt")).hasContent("after");
+  }
+
+  @Test
+  public void testAddStreamForAnExistingDirectoryKeepsItsEntries() throws IOException {
+    ZipFile zipFile = new ZipFile(generatedZipFile);
+    ZipParameters zipParameters = new ZipParameters();
+    zipParameters.setCompressionMethod(CompressionMethod.STORE);
+
+    for (String fileName : asList("folder/", "folder/file.txt", "folder/")) {
+      zipParameters.setFileNameInZip(fileName);
+      zipFile.addStream(new ByteArrayInputStream("text".getBytes(StandardCharsets.UTF_8)), zipParameters);
+    }
+
+    assertThat(getFileHeaders(generatedZipFile)).extracting(FileHeader::getFileName)
+        .containsExactlyInAnyOrder("folder/", "folder/file.txt");
   }
 
   @Test

@@ -54,7 +54,7 @@ public class RemoveFilesFromZipTask extends AbstractModifyFileTask<RemoveFilesFr
 
       for (FileHeader fileHeader : sortedFileHeaders) {
         long lengthOfCurrentEntry = getOffsetOfNextEntry(sortedFileHeaders, fileHeader, zipModel) - outputStream.getFilePointer();
-        if (shouldEntryBeRemoved(fileHeader, entriesToRemove)) {
+        if (shouldEntryBeRemoved(fileHeader, entriesToRemove, taskParameters.includeDirectoryContents)) {
           updateHeaders(sortedFileHeaders, fileHeader, lengthOfCurrentEntry);
 
           if (!zipModel.getCentralDirectory().getFileHeaders().remove(fileHeader)) {
@@ -94,11 +94,12 @@ public class RemoveFilesFromZipTask extends AbstractModifyFileTask<RemoveFilesFr
     return filteredFilesToRemove;
   }
 
-  private boolean shouldEntryBeRemoved(FileHeader fileHeaderToBeChecked, List<String> fileNamesToBeRemoved) {
+  private boolean shouldEntryBeRemoved(FileHeader fileHeaderToBeChecked, List<String> fileNamesToBeRemoved,
+                                       boolean includeDirectoryContents) {
     for (String fileNameToBeRemoved : fileNamesToBeRemoved) {
       // If any of the files to be removed is a directory, check if the fileHeaderToBeChecked is a sub-file or
       // a sub-directory of that directory
-      if (fileNameToBeRemoved.endsWith(InternalZipConstants.ZIP_FILE_SEPARATOR) &&
+      if (includeDirectoryContents && fileNameToBeRemoved.endsWith(InternalZipConstants.ZIP_FILE_SEPARATOR) &&
           fileHeaderToBeChecked.getFileName().startsWith(fileNameToBeRemoved)) {
         return true;
       } else if (fileHeaderToBeChecked.getFileName().equals(fileNameToBeRemoved)) {
@@ -151,10 +152,17 @@ public class RemoveFilesFromZipTask extends AbstractModifyFileTask<RemoveFilesFr
 
   public static class RemoveFilesFromZipTaskParameters extends AbstractZipTaskParameters {
     private final List<String> filesToRemove;
+    private final boolean includeDirectoryContents;
 
     public RemoveFilesFromZipTaskParameters(List<String> filesToRemove, Zip4jConfig zip4jConfig) {
+      this(filesToRemove, true, zip4jConfig);
+    }
+
+    public RemoveFilesFromZipTaskParameters(List<String> filesToRemove, boolean includeDirectoryContents,
+                                            Zip4jConfig zip4jConfig) {
       super(zip4jConfig);
       this.filesToRemove = filesToRemove;
+      this.includeDirectoryContents = includeDirectoryContents;
     }
   }
 }
