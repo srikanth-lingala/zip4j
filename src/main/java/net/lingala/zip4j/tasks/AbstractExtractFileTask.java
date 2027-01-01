@@ -99,7 +99,10 @@ public abstract class AbstractExtractFileTask<T> extends AsyncZipTask<T> {
       unzipFile(zipInputStream, outputFile, progressMonitor, readBuff);
     }
 
-    if (!isSymbolicLink) {
+    // A "./" (or "a/../") entry resolves to the destination directory itself;
+    // never let archive attributes change its permissions (e.g. 0700 -> 0777).
+    if (!isSymbolicLink
+        && !outputFile.getCanonicalFile().equals(new File(outputPath).getCanonicalFile())) {
       UnzipUtil.applyFileAttributes(fileHeader, outputFile);
     }
   }
