@@ -59,6 +59,11 @@ public class ZipInputStream extends InputStream {
   private boolean entryEOFReached = false;
   private long maxEntrySize;
   private long entryBytesRead;
+  private long remainingEntries = Long.MAX_VALUE;
+  private long remainingTotalBytes = Long.MAX_VALUE;
+  private long maxUncompressedSizePerEntry = Long.MAX_VALUE;
+  private boolean readingStarted;
+  private String readLimitError;
 
   public ZipInputStream(InputStream inputStream) {
     this(inputStream, (char[]) null, (Charset) null);
@@ -110,6 +115,8 @@ public class ZipInputStream extends InputStream {
   public LocalFileHeader getNextEntry(FileHeader fileHeader, boolean readUntilEndOfCurrentEntryIfOpen)
       throws IOException {
 
+    assertStreamOpen();
+    readingStarted = true;
     if (localFileHeader != null && readUntilEndOfCurrentEntryIfOpen) {
       readUntilEndOfEntry();
     }
@@ -119,6 +126,11 @@ public class ZipInputStream extends InputStream {
     if (localFileHeader == null) {
       return null;
     }
+
+    if (remainingEntries == 0) {
+      throw limitExceeded("Maximum entry count exceeded");
+    }
+    remainingEntries--;
 
     if (localFileHeader.isEncrypted() && password == null && passwordCallback != null) {
       setPassword(passwordCallback.getPassword());
@@ -172,9 +184,7 @@ public class ZipInputStream extends InputStream {
 
   @Override
   public int read(byte[] b, int off, int len) throws IOException {
-    if (streamClosed) {
-      throw new IOException("Stream closed");
-    }
+    assertStreamOpen();
 
     if (len < 0) {
       throw new IllegalArgumentException("Negative read length");
@@ -190,6 +200,34 @@ public class ZipInputStream extends InputStream {
       return -1;
     }
 
+    if (remainingTotalBytes == Long.MAX_VALUE && maxUncompressedSizePerEntry == Long.MAX_VALUE) {
+      return readFromEntry(b, off, len);
+    }
+
+    // Check the original range before shortening the request to the remaining allowance.
+    if (off < 0 || off > b.length - len) {
+      throw new IndexOutOfBoundsException();
+    }
+
+    long remaining = Math.min(remainingTotalBytes, maxUncompressedSizePerEntry - entryBytesRead);
+    if (remaining == 0) {
+      // An entry exactly at the limit still needs its EOF and integrity checks. Never
+      // place a probe byte in the caller's buffer, even if this read is going to fail.
+      if (readFromEntry(new byte[1], 0, 1) == -1) {
+        return -1;
+      }
+      throw limitExceeded(remainingTotalBytes == 0 ? "Maximum total uncompressed size exceeded"
+          : "Maximum uncompressed size per entry exceeded");
+    }
+
+    int readLen = readFromEntry(b, off, (int) Math.min(len, remaining));
+    if (readLen > 0) {
+      remainingTotalBytes -= readLen;
+    }
+    return readLen;
+  }
+
+  private int readFromEntry(byte[] b, int off, int len) throws IOException {
     try {
       int readLen = decompressedInputStream.read(b, off, len);
 
@@ -237,6 +275,50 @@ public class ZipInputStream extends InputStream {
    */
   public void setPassword(char[] password) {
     this.password = password;
+  }
+
+  /**
+   * Limits the number of entries, including directories and empty entries. Set a non-negative
+   * limit before the first getNextEntry call. By default there is no limit. After any read
+   * limit is exceeded, close the stream. Further reads and entry advances throw ZipException.
+   */
+  public void setMaxEntryCount(long maxEntryCount) {
+    checkReadLimit(maxEntryCount);
+    remainingEntries = maxEntryCount;
+  }
+
+  /**
+   * Limits the uncompressed bytes read per entry, including bytes skipped when advancing.
+   * Set a non-negative limit before the first getNextEntry call. Unlimited by default.
+   * A read past the limit throws ZipException and the stream must be closed.
+   */
+  public void setMaxUncompressedSizePerEntry(long maxUncompressedSizePerEntry) {
+    checkReadLimit(maxUncompressedSizePerEntry);
+    this.maxUncompressedSizePerEntry = maxUncompressedSizePerEntry;
+  }
+
+  /**
+   * Limits the total uncompressed bytes read across all entries, including bytes skipped when
+   * advancing. Set a non-negative limit before the first getNextEntry call. Unlimited by default.
+   * A read past the limit throws ZipException and the stream must be closed.
+   */
+  public void setMaxTotalUncompressedSize(long maxTotalUncompressedSize) {
+    checkReadLimit(maxTotalUncompressedSize);
+    remainingTotalBytes = maxTotalUncompressedSize;
+  }
+
+  private void checkReadLimit(long limit) {
+    if (readingStarted) {
+      throw new IllegalStateException("Read limits must be set before the first entry");
+    }
+    if (limit < 0) {
+      throw new IllegalArgumentException("Read limits cannot be negative");
+    }
+  }
+
+  private ZipException limitExceeded(String message) {
+    readLimitError = message;
+    return new ZipException(message);
   }
 
   private void endOfCompressedDataReached() throws IOException {
@@ -430,6 +512,9 @@ public class ZipInputStream extends InputStream {
   private void assertStreamOpen() throws IOException {
     if (streamClosed) {
       throw new IOException("Stream closed");
+    }
+    if (readLimitError != null) {
+      throw new ZipException(readLimitError);
     }
   }
 }
